@@ -699,6 +699,7 @@ export function editTransaction(tx, type = 'expense') {
         <label class="field" data-show="transfer"><span>ไปกระเป๋า</span>${walletSelect('toWalletId', tx.toWalletId || F.wallets().find((w) => w.id !== tx.walletId)?.id)}</label>
         <label class="field" data-show="expense income"><span>วันที่</span><input name="date" type="date" value="${tx.date}"></label>
       </div>
+      <p class="hint warn" data-old-date hidden></p>
       <label class="field" data-show="transfer"><span>วันที่</span><input name="date2" type="date" value="${tx.date}"></label>
       <label class="field"><span>โน้ต</span><input name="note" value="${esc(tx.note || '')}" placeholder="ถ้ามี" maxlength="120"></label>
       <label class="field" data-show="expense"><span>ลดหย่อนภาษี</span>
@@ -722,6 +723,17 @@ export function editTransaction(tx, type = 'expense') {
       };
       show();
       bindCategoryAdd(sheet);
+      // สลิป: เตือนถ้าวันที่ที่อ่านได้เก่าผิดปกติ (OCR อาจอ่านเดือนผิด เช่น ธ.ค. เป็น ส.ค.)
+      if (tx.slipHash) {
+        const warnBox = sheet.querySelector('[data-old-date]');
+        const checkDate = () => {
+          const age = f.date.value ? dayDiff(f.date.value, today()) : 0;
+          warnBox.hidden = age <= 45;
+          warnBox.textContent = `วันที่นี้ห่างจากวันนี้ ${age} วัน ตรวจกับวันที่ในรูปสลิปอีกครั้ง ตัวอ่านอาจอ่านเดือนผิด`;
+        };
+        f.date.addEventListener('input', checkDate);
+        checkDate();
+      }
       form.querySelectorAll('[name=type]').forEach((r) => {
         r.onchange = () => {
           if (r.value !== 'transfer') sheet.querySelector('[data-cats]').innerHTML = categoryChips(r.value, F.guessCategory(f.payee.value, r.value));

@@ -5,7 +5,7 @@
 import * as store from './store.js';
 import * as sync from './sync.js';
 import { loadScript } from './ui.js';
-import { today, pad, TH_MONTHS, TH_MONTHS_SHORT } from './utils.js';
+import { today, pad, dayDiff, TH_MONTHS, TH_MONTHS_SHORT } from './utils.js';
 import { findWallet, guessCategory, matchBill, defaultWalletId } from './finance.js';
 
 const TESSERACT = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
@@ -93,6 +93,29 @@ function findThaiDate(text) {
   return null;
 }
 
+// OCR มักอ่าน ธ.ค. เป็น ส.ค. (และกลับกัน) เพราะ ธ กับ ส หน้าตาคล้ายกัน
+// สลิปส่วนใหญ่นำเข้าไม่นานหลังโอน: ถ้าวันที่ที่อ่านได้เก่าเกิน 60 วัน แต่สลับเดือนแล้วได้วันที่ภายใน 60 วัน ใช้อันนั้น
+const CONFUSED_MONTHS = { 8: [12], 12: [8] };
+const RECENT_DAYS = 60;
+
+function fixConfusedMonth(date, now = today()) {
+  if (!date) return date;
+  const age = dayDiff(date, now);
+  if (age >= 0 && age <= RECENT_DAYS) return date;
+  const [y, m, d] = date.split('-').map(Number);
+  const nowYear = Number(now.slice(0, 4));
+  const options = [];
+  for (const alt of CONFUSED_MONTHS[m] || []) {
+    for (const year of new Set([y, nowYear, nowYear - 1])) {
+      const k = `${year}-${pad(alt)}-${pad(d)}`;
+      const a = dayDiff(k, now);
+      if (a >= 0 && a <= RECENT_DAYS) options.push({ k, a });
+    }
+  }
+  options.sort((p, q) => p.a - q.a);
+  return options[0]?.k || date;
+}
+
 export function extractSlip(raw) {
   // OCR มักเขียน "ำ" เป็นนิคหิต+สระอา ("จํานวน") แปลงกลับก่อน
   const text = raw.replace(/ํา/g, 'ำ').replace(/[ \t]+/g, ' ');
@@ -121,6 +144,7 @@ export function extractSlip(raw) {
     const nd = text.match(/(\d{1,2})\/(\d{1,2})\/(\d{2,4})/);
     if (nd) out.date = `${toYear(Number(nd[3]))}-${pad(Number(nd[2]))}-${pad(Number(nd[1]))}`;
   }
+  if (dm) out.date = fixConfusedMonth(out.date);
   if (out.date && (out.date > today() || out.date < '2000')) out.date = null;
   const tm = text.match(/(\d{1,2}):(\d{2})(?::\d{2})?/);
   if (tm && Number(tm[1]) < 24) out.time = `${pad(Number(tm[1]))}:${tm[2]}`;
