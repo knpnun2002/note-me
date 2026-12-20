@@ -1254,3 +1254,64 @@ button.budget-item { display: block; width: 100%; text-align: left; }
 .veiled { position: relative; }
 .veiled > * { filter: blur(9px); pointer-events: none; user-select: none; }
 .veiled::after { content: 'แตะเพื่อดูต่อ'; position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-weight: 600; cursor: pointer; }
+
+/* ปฏิทินงาน */
+.tc-bar { margin-bottom: 4px; }
+.tc-modes { display: flex; gap: 4px; padding: 4px; border-radius: 99px; background: var(--accent-soft); }
+.tc-modes button { flex: 1; padding: 6px 0; border-radius: 99px; font-size: 14px; color: var(--muted); }
+.tc-modes button.sel { background: var(--surface); color: var(--accent); font-weight: 600; box-shadow: var(--shadow); }
+.tc-month { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; padding: 8px; }
+.tc-dow { text-align: center; font-size: 11px; color: var(--muted); padding-bottom: 2px; }
+.tc-cell { display: flex; flex-direction: column; align-items: center; gap: 3px; min-width: 0; min-height: 50px; padding: 4px 2px; border-radius: 10px; }
+.tc-cell .num { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-size: 13px; }
+.tc-cell.other { opacity: 0.4; }
+.tc-cell.today .num { background: var(--accent); color: #fff; font-weight: 600; }
+.tc-cell.sel { background: var(--accent-soft); box-shadow: inset 0 0 0 1.5px var(--accent); }
+.tc-dots { display: flex; align-items: center; gap: 3px; min-height: 8px; color: var(--success); }
+.tc-dots i { width: 6px; height: 6px; border-radius: 50%; }
+.tc-dots small { font-size: 9px; color: var(--muted); }
+.tc-names { display: none; }
+@media (min-width: 700px) {
+  .tc-cell { min-height: 82px; align-items: stretch; }
+  .tc-cell .num { align-self: center; }
+  .tc-dots { display: none; }
+  .tc-names { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .tc-names em { font-style: normal; font-size: 11px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-left: 5px; border-left: 3px solid var(--c); }
+}
+.tc-timeline { padding: 4px 10px 8px; }
+.tc-hour { display: flex; gap: 8px; min-height: 42px; border-top: 1px solid var(--line); }
+.tc-hour:first-child { border-top: 0; }
+.tc-time { width: 44px; flex: none; align-self: flex-start; padding-top: 6px; font-size: 12px; color: var(--muted); text-align: left; }
+.tc-slot { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; padding: 4px 0; }
+.tc-event { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 10px; border-left: 4px solid var(--c); background: color-mix(in srgb, var(--c) 12%, #fff); }
+.tc-event.ghost { opacity: 0.6; }
+.tc-event-main { flex: 1; min-width: 0; display: flex; flex-direction: column; text-align: left; }
+.tc-event-main b { font-size: 14px; font-weight: 600; }
+.tc-event-main span { font-size: 12px; color: var(--muted); }
+.tc-ghosts { margin-top: 6px; opacity: 0.65; }
+.tc-ghost .row-main { display: flex; align-items: center; gap: 12px; }
+.tc-ghost .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+
+/* โปรเจกต์แบบแบ่งเฟส */
+.proj-card { display: flex; flex-direction: column; gap: 8px; width: 100%; text-align: left; margin-bottom: 10px; }
+.proj-card-top { display: flex; align-items: center; gap: 10px; }
+.proj-card-top .row-text { flex: 1; min-width: 0; }
+.proj-pct { color: var(--accent); }
+.proj-inbox { margin-top: 12px; }
+.proj-overview { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
+.gantt { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.gantt-row { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+.gantt-name { width: 34%; flex: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gantt-row.now .gantt-name { font-weight: 700; color: var(--accent); }
+.gantt-row.late .gantt-name { color: var(--danger); }
+.gantt-track { position: relative; flex: 1; height: 14px; border-radius: 99px; background: var(--bg); }
+.gantt-bar { position: absolute; top: 0; bottom: 0; border-radius: 99px; overflow: hidden; background: color-mix(in srgb, var(--c) 28%, #fff); }
+.gantt-bar > span { display: block; height: 100%; background: var(--c); }
+.gantt-today { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--danger); z-index: 1; }
+.gantt-axis { display: flex; justify-content: space-between; margin-left: calc(34% + 8px); font-size: 11px; color: var(--muted); }
+.phase-head { margin: 18px 4px 8px; gap: 8px; }
+.phase-head .muted { display: block; }
+.phase-tag { display: inline-block; padding: 1px 8px; border-radius: 99px; font-size: 11px; background: var(--accent-soft); color: var(--accent); }
+.phase-tag.done { background: var(--success-soft); color: var(--income); }
+.phase-tag.late { background: var(--danger-soft); color: var(--danger); }
+.phase-tag.next { background: var(--surface-2); color: var(--muted); }

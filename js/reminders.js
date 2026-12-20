@@ -127,6 +127,10 @@ function download(text, name) {
   setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
 }
 
+export function downloadTaskIcs(t) {
+  download(calendar([taskEvent(t)]), `noteme-${t.title.replace(/[\\/:*?"<>|]/g, '').slice(0, 30) || 'task'}.ics`);
+}
+
 export function downloadIcs(h, time) {
   download(icsFor(h, time), `noteme-${h.name.replace(/[\\/:*?"<>|]/g, '').slice(0, 30) || 'habit'}.ics`);
 }

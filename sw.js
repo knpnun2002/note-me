@@ -2,7 +2,7 @@
 // เปิดจากแคชก่อนให้เร็ว แล้วโหลดเวอร์ชันใหม่เก็บไว้ใช้ครั้งถัดไป
 // แก้ CACHE ทุกครั้งที่อัปเดตแอปขึ้นเว็บ
 
-const CACHE = 'noteme-v22';
+const CACHE = 'noteme-v23';
 const SHELL = [
   './',
   'index.html',
@@ -30,6 +30,7 @@ const SHELL = [
   'js/views/dashboard.js',
   'js/views/habits.js',
   'js/views/plan.js',
+  'js/views/plancal.js',
   'js/views/money.js',
   'js/views/common.js',
   'js/views/categories.js',

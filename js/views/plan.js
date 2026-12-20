@@ -1,24 +1,26 @@
-// หน้าแพลนแบบ Todoist: วันนี้ / ล่วงหน้า / Inbox / โปรเจกต์ (+ ป้ายกำกับ, บอร์ด)
+// หน้าแพลน: วันนี้ / ปฏิทิน / Inbox / โปรเจกต์ (แบ่งเฟส) (+ ป้ายกำกับ, บอร์ด)
 // เพิ่มงานด้วยการพิมพ์ภาษาธรรมชาติ, ปัดขวา = เสร็จ, ปัดซ้าย = เลื่อนวัน, ลากที่จุดจับเพื่อจัดลำดับ
 
 import * as store from '../store.js';
 import * as T from '../tasks.js';
 import { parseQuickAdd } from '../quickadd.js';
-import { esc, uid, today, addDays, weekStart, weekday, parseKey, toKey, fmtDate, TH_DAYS, TH_DAYS_SHORT, TH_MONTHS_SHORT, COLORS } from '../utils.js';
+import { esc, uid, today, addDays, weekStart, weekday, parseKey, toKey, fmtDate, dayDiff, TH_DAYS, TH_DAYS_SHORT, TH_MONTHS_SHORT, COLORS } from '../utils.js';
 import { icon, openSheet, confirmBox, toast, progress, emptyState, ring, colorPicker, startSwipe } from '../ui.js';
 import * as Life from '../life.js';
 import { areaSelect, pickLife } from './life.js';
 import { openFocus } from './focus.js';
+import { viewCalendar, calendarAction, calendarDate } from './plancal.js';
+import { downloadTaskIcs } from '../reminders.js';
 
 let tab = 'today';
 let openProjectId = null;
 let openLabel = null;
-let upWeek = today();
 let showDone = false;
+let showProjDone = false;
 let hideOverdue = false;
 let suppressClick = false;
 
-const TABS = { today: 'วันนี้', upcoming: 'ล่วงหน้า', inbox: 'Inbox', projects: 'โปรเจกต์' };
+const TABS = { today: 'วันนี้', calendar: 'ปฏิทิน', inbox: 'Inbox', projects: 'โปรเจกต์' };
 
 export function render(root) {
   if (openProjectId && !T.project(openProjectId)) openProjectId = null;
@@ -30,7 +32,7 @@ export function render(root) {
     <nav class="tabs" role="tablist">
       ${Object.entries(TABS).map(([k, v]) => `<button role="tab" class="${k === tab ? 'sel' : ''}" aria-selected="${k === tab}" data-tab="${k}">${v}</button>`).join('')}
     </nav>
-    ${{ today: viewToday, upcoming: viewUpcoming, inbox: viewInbox, projects: viewProjects }[tab]()}
+    ${{ today: viewToday, calendar: viewCalendar, inbox: viewInbox, projects: viewProjects }[tab]()}
     <div class="fab-space"></div>
     <button class="fab" data-act="quick" aria-label="เพิ่มงาน">${icon('plus', 26)}</button>
   `;
@@ -71,11 +73,12 @@ export function render(root) {
         if (t?.done) T.uncomplete(t);
         return;
       }
-      case 'up-nav':
-        upWeek = el.dataset.d === '0' ? today() : addDays(upWeek, Number(el.dataset.d) * 7);
-        return render(root);
-      case 'up-jump':
-        return root.querySelector(`#day-${el.dataset.date}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      case 'tc-mode':
+      case 'tc-pick':
+      case 'tc-nav':
+      case 'tc-jump':
+        if (calendarAction(el.dataset.act, el, root)) render(root);
+        return;
       case 'goto-inbox':
         tab = 'inbox';
         return render(root);
@@ -102,6 +105,9 @@ export function render(root) {
         return editProject();
       case 'new-section':
         return editSection({ projectId: pid });
+      case 'toggle-proj-done':
+        showProjDone = !showProjDone;
+        return render(root);
       case 'section-menu':
         return sectionMenu(store.get('sections', el.dataset.sid));
     }
@@ -118,6 +124,7 @@ export function render(root) {
 // บริบทของปุ่ม + ตามหน้าที่เปิดอยู่ งานใหม่จะได้ค่าเริ่มต้นที่ตรงกับหน้านั้น
 function context() {
   if (tab === 'today') return { date: today() };
+  if (tab === 'calendar') return { date: calendarDate() };
   if (tab === 'projects' && openProjectId) return { projectId: openProjectId };
   if (tab === 'projects' && openLabel) return { labels: [openLabel] };
   return {};
@@ -178,11 +185,11 @@ export function taskRow(t, { showProject = true, showDate = true, sortable = fal
   </div>`;
 }
 
-function addRow(ctx, label = 'เพิ่มงาน') {
+export function addRow(ctx, label = 'เพิ่มงาน') {
   return `<button class="add-row" data-act="quick" data-ctx="${esc(JSON.stringify(ctx))}">${icon('plus', 18)} ${label}</button>`;
 }
 
-function taskList(tasks, opts = {}, ctx = null) {
+export function taskList(tasks, opts = {}, ctx = null) {
   return `<div class="list card tasks" ${opts.sortable ? 'data-sortable="1"' : ''}>
     ${tasks.map((t) => taskRow(t, opts)).join('')}
     ${ctx ? addRow(ctx) : ''}
@@ -237,47 +244,6 @@ function doneSection(logs) {
     }`;
 }
 
-// ---------- ล่วงหน้า ----------
-
-function viewUpcoming() {
-  const t = today();
-  const ws = weekStart(upWeek);
-  const from = ws < t ? t : ws;
-  const to = addDays(ws, 13);
-  const overdue = ws <= t ? T.overdueTasks() : [];
-  const groups = [];
-  for (let d = from; d <= to; d = addDays(d, 1)) groups.push(d);
-  const a = parseKey(ws);
-  const b = parseKey(addDays(ws, 6));
-
-  return `
-    <div class="nav-row">
-      <button class="icon-btn" data-act="up-nav" data-d="-1" aria-label="สัปดาห์ก่อน" ${ws <= weekStart(t) ? 'disabled' : ''}>${icon('left')}</button>
-      <button class="link" data-act="up-nav" data-d="0">${a.getDate()} ${TH_MONTHS_SHORT[a.getMonth()]} – ${b.getDate()} ${TH_MONTHS_SHORT[b.getMonth()]}</button>
-      <button class="icon-btn" data-act="up-nav" data-d="1" aria-label="สัปดาห์ถัดไป">${icon('right')}</button>
-    </div>
-    <div class="up-strip">
-      ${Array.from({ length: 7 }, (_, i) => {
-        const d = addDays(ws, i);
-        const n = d >= t ? T.tasksOn(d).length : 0;
-        return `<button class="day-pill ${d === t ? 'today' : ''}" data-act="up-jump" data-date="${d}" ${d < t ? 'disabled' : ''}>
-          <span class="dow">${TH_DAYS_SHORT[weekday(d)]}</span><span class="num">${parseKey(d).getDate()}</span>
-          <span class="dot" style="opacity:${n ? 1 : 0}"></span>
-        </button>`;
-      }).join('')}
-    </div>
-    ${overdue.length ? `<h3 class="section-label neg">เลยกำหนด (${overdue.length})</h3>${taskList(overdue, {})}` : ''}
-    ${groups
-      .map((d) => {
-        const diff = Math.round((parseKey(d) - parseKey(t)) / 864e5);
-        const rel = diff === 0 ? ' · วันนี้' : diff === 1 ? ' · พรุ่งนี้' : '';
-        return `<div class="day-head" id="day-${d}"><b>${parseKey(d).getDate()} ${TH_MONTHS_SHORT[parseKey(d).getMonth()]}</b> <span class="muted">วัน${TH_DAYS[weekday(d)]}${rel}</span></div>
-          ${taskList(T.tasksOn(d), { showDate: false, sortable: true }, { date: d })}`;
-      })
-      .join('')}
-  `;
-}
-
 // ---------- Inbox ----------
 
 function viewInbox() {
@@ -296,20 +262,13 @@ function viewProjects() {
   if (openLabel) return viewLabel(openLabel);
   const labels = T.allLabels();
   return `
-    <div class="list card">
+    ${T.projects().map(projectCard).join('')}
+    <button class="add-section" data-act="new-project">${icon('plus', 18)} เพิ่มโปรเจกต์</button>
+    <div class="list card proj-inbox">
       <button class="row" data-act="goto-inbox">
         <span class="emoji-tile" style="--c:#64748b">${icon('inbox', 18)}</span>
         <span class="row-text"><span class="row-title">Inbox</span></span><span class="count">${T.inboxTasks().length || ''}</span>
       </button>
-      ${T.projects()
-        .map(
-          (p) => `<button class="row" data-act="open-project" data-pid="${p.id}">
-            <span class="emoji-tile" style="--c:${p.color}">${esc(p.icon || '📁')}</span>
-            <span class="row-text"><span class="row-title">${esc(p.name)}</span></span><span class="count">${T.openCount(p.id) || ''}</span>
-          </button>`
-        )
-        .join('')}
-      <button class="add-row" data-act="new-project">${icon('plus', 18)} เพิ่มโปรเจกต์</button>
     </div>
 
     <h3 class="section-label">ป้ายกำกับ</h3>
@@ -327,6 +286,67 @@ function viewProjects() {
   `;
 }
 
+function projectCard(p) {
+  const all = T.projectProgress(p.id);
+  const phases = T.sections(p.id);
+  const now = phases.filter((x) => T.phaseState(x) === 'now');
+  const late = phases.filter((x) => T.phaseState(x) === 'late').length;
+  const end = phases.map((x) => x.end).filter(Boolean).sort().at(-1);
+  const sub = [
+    now.length ? `ตอนนี้: ${now.map((x) => x.name).join(', ')}` : phases.length ? `${phases.length} เฟส` : 'ยังไม่แบ่งเฟส',
+    end ? `จบ ${fmtDate(end)}` : '',
+  ].filter(Boolean);
+  return `<button class="card pad proj-card" data-act="open-project" data-pid="${p.id}">
+    <span class="proj-card-top"><span class="emoji-tile" style="--c:${p.color}">${esc(p.icon || '📁')}</span>
+      <span class="row-text"><span class="row-title">${esc(p.name)}</span><span class="row-sub">${esc(sub.join(' · '))}${late ? ` · <span class="neg">เลยกำหนด ${late} เฟส</span>` : ''}</span></span>
+      <b class="proj-pct">${all.total ? `${Math.round(all.pct * 100)}%` : ''}</b></span>
+    ${progress(all.pct, p.color)}
+    <span class="muted small">${all.total ? `เสร็จ ${all.done}/${all.total} งาน` : 'ยังไม่มีงาน'}</span>
+  </button>`;
+}
+
+const PHASE_LABEL = { done: 'เสร็จแล้ว', now: 'กำลังทำ', late: 'เลยกำหนด', next: 'ยังไม่ถึง', none: '' };
+
+const phaseDates = (s) => (s.start && s.end ? `${fmtDate(s.start)} – ${fmtDate(s.end)}` : s.start ? `เริ่ม ${fmtDate(s.start)}` : s.end ? `ถึง ${fmtDate(s.end)}` : '');
+
+// ความคืบหน้ารวมและเส้นเวลาของเฟส
+function projectOverview(p, secs) {
+  const all = T.projectProgress(p.id);
+  const t = today();
+  const dated = secs.filter((s) => s.start || s.end);
+  const keys = dated.flatMap((s) => [s.start, s.end]).filter(Boolean).sort();
+  const from = keys[0];
+  const span = from ? dayDiff(from, keys.at(-1)) + 1 : 0;
+  const pos = (d) => (dayDiff(from, d) / span) * 100;
+  const now = secs.filter((s) => T.phaseState(s) === 'now');
+  const inSpan = from && t >= from && t <= keys.at(-1);
+  return `<div class="card pad proj-overview">
+    <div class="row-between"><b>${now.length ? `ตอนนี้อยู่เฟส ${esc(now.map((s) => s.name).join(', '))}` : 'ความคืบหน้า'}</b>
+      <b class="proj-pct">${Math.round(all.pct * 100)}%</b></div>
+    ${progress(all.pct, p.color)}
+    <span class="muted small">เสร็จ ${all.done}/${all.total} งาน</span>
+    ${
+      dated.length
+        ? `<div class="gantt">${dated
+            .map((s) => {
+              const a = s.start || from;
+              const b = s.end || keys.at(-1);
+              const left = pos(a);
+              const width = Math.max(3, pos(addDays(b, 1)) - left);
+              const pr = T.projectProgress(p.id, s.id);
+              return `<div class="gantt-row ${T.phaseState(s)}">
+                <span class="gantt-name">${esc(s.name)}</span>
+                <span class="gantt-track">${inSpan ? `<i class="gantt-today" style="left:${pos(t)}%"></i>` : ''}
+                  <span class="gantt-bar" style="left:${left}%;width:${Math.min(width, 100 - left)}%;--c:${p.color}"><span style="width:${Math.round(pr.pct * 100)}%"></span></span></span>
+              </div>`;
+            })
+            .join('')}
+            <div class="gantt-axis"><span>${fmtDate(from)}</span><span>${fmtDate(keys.at(-1))}</span></div></div>`
+        : `<p class="hint">ใส่วันเริ่มและวันจบให้แต่ละเฟส เส้นเวลาจะขึ้นตรงนี้</p>`
+    }
+  </div>`;
+}
+
 function viewProject(p) {
   const secs = T.sections(p.id);
   const board = p.view === 'board';
@@ -340,15 +360,17 @@ function viewProject(p) {
     <div class="seg seg-sm proj-view">
       <label><input type="radio" name="pview" value="list" data-act="proj-view" data-pid="${p.id}" ${board ? '' : 'checked'}><span>${icon('list', 14)} รายการ</span></label>
       <label><input type="radio" name="pview" value="board" data-act="proj-view" data-pid="${p.id}" ${board ? 'checked' : ''}><span>${icon('board', 14)} บอร์ด</span></label>
-    </div>`;
+    </div>
+    ${projectOverview(p, secs)}`;
   const opts = { showProject: false, sortable: true };
+  const finished = T.finishedTasks(p.id);
   const loose = T.projectTasks(p.id, null);
 
   if (board) {
     const col = (title, tasks, sid) => `
       <section class="board-col">
         <div class="board-col-head">
-          <b>${esc(title)}</b><span class="muted small">${tasks.length}</span>
+          <b>${esc(title)}</b><span class="muted small">${tasks.length}${sid ? ` · ${Math.round(T.projectProgress(p.id, sid).pct * 100)}%` : ''}</span>
           ${sid ? `<button class="icon-btn sm" data-act="section-menu" data-sid="${sid}" aria-label="ตัวเลือกหมวด">${icon('more', 16)}</button>` : ''}
         </div>
         ${taskList(tasks, opts, { projectId: p.id, sectionId: sid })}
@@ -357,19 +379,29 @@ function viewProject(p) {
       <div class="board">
         ${col('ทั่วไป', loose, null)}
         ${secs.map((s) => col(s.name, T.projectTasks(p.id, s.id), s.id)).join('')}
-        <button class="board-add" data-act="new-section" data-pid="${p.id}">${icon('plus', 18)} เพิ่มหมวด</button>
+        <button class="board-add" data-act="new-section" data-pid="${p.id}">${icon('plus', 18)} เพิ่มเฟส</button>
       </div>`;
   }
   return `${head}
     ${taskList(loose, opts, { projectId: p.id })}
     ${secs
-      .map(
-        (s) => `<div class="section-label row-between sec-head"><b>${esc(s.name)}</b>
-          <button class="icon-btn sm" data-act="section-menu" data-sid="${s.id}" aria-label="ตัวเลือกหมวด">${icon('more', 16)}</button></div>
-          ${taskList(T.projectTasks(p.id, s.id), opts, { projectId: p.id, sectionId: s.id })}`
-      )
+      .map((s) => {
+        const pr = T.projectProgress(p.id, s.id);
+        const state = T.phaseState(s);
+        return `<div class="row-between sec-head phase-head"><div>
+            <b>${esc(s.name)}</b> ${PHASE_LABEL[state] ? `<span class="phase-tag ${state}">${PHASE_LABEL[state]}</span>` : ''}
+            <span class="muted small">${[phaseDates(s), pr.total ? `${pr.done}/${pr.total} · ${Math.round(pr.pct * 100)}%` : ''].filter(Boolean).join(' · ')}</span></div>
+          <button class="icon-btn sm" data-act="section-menu" data-sid="${s.id}" aria-label="ตัวเลือกเฟส">${icon('more', 16)}</button></div>
+          ${taskList(T.projectTasks(p.id, s.id), opts, { projectId: p.id, sectionId: s.id })}`;
+      })
       .join('')}
-    <button class="add-section" data-act="new-section" data-pid="${p.id}">${icon('plus', 18)} เพิ่มหมวด</button>
+    <button class="add-section" data-act="new-section" data-pid="${p.id}">${icon('plus', 18)} เพิ่มเฟส</button>
+    ${
+      finished.length
+        ? `<button class="section-label link-plain fold ${showProjDone ? '' : 'closed'}" data-act="toggle-proj-done">เสร็จแล้ว (${finished.length})</button>
+          ${showProjDone ? taskList(finished, { showProject: false, showDate: false }) : ''}`
+        : ''
+    }
   `;
 }
 
@@ -461,9 +493,11 @@ function findProject(name) {
 export function openQuickAdd(ctx = {}) {
   const fresh = () => ({
     date: ctx.date ?? null,
-    time: null,
+    time: ctx.time ?? null,
     recur: null,
     priority: 4,
+    areaId: '',
+    lifeGoalId: '',
     projectId: ctx.projectId ?? null,
     sectionId: ctx.sectionId ?? null,
     labels: [...(ctx.labels || [])],
@@ -482,6 +516,7 @@ export function openQuickAdd(ctx = {}) {
         <button type="button" class="chip-btn" data-tool="priority">${icon('flag', 16)} ความสำคัญ</button>
         <button type="button" class="chip-btn" data-tool="project">${icon('hash', 16)} โปรเจกต์</button>
         <button type="button" class="chip-btn" data-tool="labels">${icon('tag', 16)} ป้าย</button>
+        <button type="button" class="chip-btn" data-tool="life">${icon('life', 16)} ด้านชีวิต</button>
       </div>
       <div class="sheet-actions"><button class="btn btn-primary grow">เพิ่มงาน</button></div>
       <p class="hint">พิมพ์ในชื่องานได้เลย: วันนี้ · พรุ่งนี้ · วันศุกร์ · 20 ธ.ค. · 9 โมง · บ่าย 2 · ทุกวันจันทร์ · ทุกวันที่ 5 · #โปรเจกต์ · p1–p4 · @ป้าย</p>
@@ -522,6 +557,8 @@ export function openQuickAdd(ctx = {}) {
         if (v.newProject) parts.push(chip('project', `${icon('hash', 13)} สร้าง "${esc(v.newProject)}"`));
         else if (proj) parts.push(chip('project', `${esc(proj.icon || '')} ${esc(proj.name)}`));
         for (const l of v.labels) parts.push(chip('label', `@${esc(l)}`, `data-label="${esc(l)}"`));
+        const life = store.get('lifeGoals', state.lifeGoalId)?.title || Life.area(state.areaId)?.name;
+        if (life) parts.push(chip('life', `${icon('life', 13)} ${esc(life)}`));
         chipsEl.innerHTML = parts.join('');
       };
 
@@ -547,6 +584,9 @@ export function openQuickAdd(ctx = {}) {
           ignore.push(...p.raws.project);
           state.projectId = null;
           state.sectionId = null;
+        } else if (kind === 'life') {
+          state.areaId = '';
+          state.lifeGoalId = '';
         } else if (kind === 'label') {
           const l = btn.dataset.label;
           ignore.push(...p.raws.labels.filter((r) => r === `@${l}`));
@@ -571,6 +611,11 @@ export function openQuickAdd(ctx = {}) {
           });
         else if (tool === 'project')
           pickProject(v, (r) => {
+            Object.assign(state, r);
+            drawChips();
+          });
+        else if (tool === 'life')
+          pickLife(state, (r) => {
             Object.assign(state, r);
             drawChips();
           });
@@ -608,6 +653,8 @@ export function openQuickAdd(ctx = {}) {
           projectId,
           sectionId: v.sectionId,
           labels: v.labels,
+          areaId: state.areaId,
+          lifeGoalId: state.lifeGoalId,
           done: false,
           order: T.nextOrder(),
           createdAt: Date.now(),
@@ -819,6 +866,7 @@ export function openTask(t) {
             ${t.parentId ? '' : `<button class="td-prop" data-a="life">${icon('life')}<span>เพื่ออะไร</span><b>${esc(store.get('lifeGoals', t.lifeGoalId)?.title || Life.area(Life.taskArea(t))?.name || 'ไม่ระบุ')}</b></button>`}
           </div>
           ${t.done || t.parentId ? '' : `<button class="btn btn-sm td-focus" data-a="focus">${icon('timer', 16)} จับเวลาทำงานนี้</button>`}
+          ${t.done || !t.date ? '' : `<button class="btn btn-sm td-focus" data-a="ics">${icon('plan', 16)} ใส่ปฏิทินในเครื่อง</button>`}
           ${
             t.parentId
               ? ''
@@ -898,6 +946,10 @@ export function openTask(t) {
             draw();
           });
         if (a === 'life') return pickLife(t, (v) => (store.patch('tasks', t.id, v), draw()));
+        if (a === 'ics') {
+          downloadTaskIcs(t);
+          return toast(t.time ? 'เปิดไฟล์เพื่อเพิ่มนัด ปฏิทินจะเตือนตามเวลา' : 'เพิ่มเป็นนัดทั้งวัน (ใส่เวลาถ้าอยากให้เตือน)');
+        }
         if (a === 'focus') {
           close();
           return openFocus(t.id);
@@ -977,7 +1029,7 @@ function projectMenu(p) {
     title: `${p.icon || '📁'} ${p.name}`,
     body: `<div class="menu-list">
       <button data-m="edit">${icon('edit')} แก้ไขชื่อ ไอคอน สี</button>
-      <button data-m="section">${icon('plus')} เพิ่มหมวด</button>
+      <button data-m="section">${icon('plus')} เพิ่มเฟส</button>
       <button data-m="delete" class="danger">${icon('trash')} ลบโปรเจกต์</button>
     </div>`,
     onMount(sheet, close) {
@@ -996,9 +1048,13 @@ function projectMenu(p) {
 function editSection(s) {
   const isNew = !s.id;
   openSheet({
-    title: isNew ? 'เพิ่มหมวด' : 'แก้ไขหมวด',
+    title: isNew ? 'เพิ่มเฟส' : 'แก้ไขเฟส',
     body: `<form class="form" novalidate>
-      <label class="field"><span>ชื่อหมวด</span><input name="name" value="${esc(s.name || '')}" maxlength="40" placeholder="เช่น ต้องทำ, กำลังทำ, รอคนอื่น" autofocus></label>
+      <label class="field"><span>ชื่อเฟส</span><input name="name" value="${esc(s.name || '')}" maxlength="40" placeholder="เช่น เตรียมข้อมูล, ลงมือทำ, ตรวจและส่ง" autofocus></label>
+      <div class="field-row">
+        <label class="field"><span>วันเริ่ม</span><input type="date" name="start" value="${s.start || ''}"></label>
+        <label class="field"><span>วันจบ</span><input type="date" name="end" value="${s.end || ''}"></label>
+      </div>
       <div class="sheet-actions"><button class="btn btn-primary grow">บันทึก</button></div>
     </form>`,
     onMount(sheet, close) {
@@ -1007,7 +1063,10 @@ function editSection(s) {
         e.preventDefault();
         const name = form.elements.name.value.trim();
         if (!name) return form.elements.name.focus();
-        store.put('sections', { ...s, name, order: s.order ?? T.sections(s.projectId).length });
+        const start = form.elements.start.value || null;
+        const end = form.elements.end.value || null;
+        if (start && end && end < start) return toast('วันจบต้องไม่ก่อนวันเริ่ม');
+        store.put('sections', { ...s, name, start, end, order: s.order ?? T.sections(s.projectId).length });
         close();
       };
     },
@@ -1018,8 +1077,8 @@ function sectionMenu(s) {
   openSheet({
     title: s.name,
     body: `<div class="menu-list">
-      <button data-m="edit">${icon('edit')} เปลี่ยนชื่อ</button>
-      <button data-m="delete" class="danger">${icon('trash')} ลบหมวด</button>
+      <button data-m="edit">${icon('edit')} แก้ชื่อและวันที่</button>
+      <button data-m="delete" class="danger">${icon('trash')} ลบเฟส</button>
     </div>`,
     onMount(sheet, close) {
       sheet.querySelector('.menu-list').onclick = async (e) => {
@@ -1027,7 +1086,7 @@ function sectionMenu(s) {
         if (!m) return;
         close();
         if (m === 'edit') return editSection(s);
-        if (!(await confirmBox(`ลบหมวด "${s.name}"? งานในหมวดนี้จะย้ายไปหมวด "ทั่วไป"`, { ok: 'ลบ', danger: true }))) return;
+        if (!(await confirmBox(`ลบเฟส "${s.name}"? งานในเฟสนี้จะย้ายไป "ทั่วไป"`, { ok: 'ลบ', danger: true }))) return;
         store.batch(() => {
           for (const t of store.all('tasks')) if (t.sectionId === s.id) store.patch('tasks', t.id, { sectionId: null });
           store.remove('sections', s.id);

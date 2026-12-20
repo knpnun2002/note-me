@@ -41,7 +41,28 @@ export function projects() {
   return store.all('projects').sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
 }
 export const project = (id) => (id ? store.get('projects', id) : null);
-export const sections = (pid) => store.all('sections').filter((s) => s.projectId === pid).sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+// หมวดของโปรเจกต์ใช้เป็นเฟส: มีวันเริ่ม/จบได้ เรียงตามวันเริ่มก่อน ที่เหลือตามลำดับที่สร้าง
+export const sections = (pid) =>
+  store.all('sections').filter((s) => s.projectId === pid).sort((a, b) => (a.start || a.end || '9999').localeCompare(b.start || b.end || '9999') || (a.order ?? 0) - (b.order ?? 0));
+
+// ความคืบหน้าของโปรเจกต์ (หรือเฟสเดียว) ไม่นับงานย่อยและงานทำซ้ำ เพราะงานทำซ้ำไม่มีวันเสร็จ
+export function projectProgress(pid, sectionId) {
+  const list = store.all('tasks').filter((t) => !t.parentId && !t.recur && t.projectId === pid && (sectionId === undefined || t.sectionId === sectionId));
+  const done = list.filter((t) => t.done).length;
+  return { done, total: list.length, pct: list.length ? done / list.length : 0 };
+}
+
+export function phaseState(s, t = today()) {
+  const p = projectProgress(s.projectId, s.id);
+  if (p.total && p.done === p.total) return 'done';
+  if (!s.start && !s.end) return 'none';
+  if (s.end && s.end < t) return 'late';
+  if (s.start && s.start > t) return 'next';
+  return 'now';
+}
+
+export const finishedTasks = (pid) => store.all('tasks').filter((t) => !t.parentId && t.done && t.projectId === pid).sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0));
+export const recurringTasks = () => store.all('tasks').filter((t) => isOpen(t) && t.recur && t.date);
 export const openCount = (pid) => store.all('tasks').filter((t) => isOpen(t) && t.projectId === pid).length;
 
 // ป้ายกำกับทั้งหมด พร้อมจำนวนงานที่ยังไม่เสร็จ
