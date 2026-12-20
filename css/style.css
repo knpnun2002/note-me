@@ -685,7 +685,7 @@ button.row:active, .row-main:active { background: var(--surface-2); }
 
 /* บันทึกด่วน */
 .money-quick { display: flex; align-items: center; margin-top: 10px; padding: 4px 4px 4px 16px; }
-.money-quick input { flex: 1; min-width: 0; border: 0; background: none; font-size: 16px; padding: 10px 0; outline: none; }
+.money-quick textarea { flex: 1; min-width: 0; border: 0; background: none; font-size: 16px; line-height: 24px; padding: 10px 0; outline: none; resize: none; max-height: 140px; }
 .quick-preview { min-height: 18px; margin: 6px 6px 0; font-size: 13px; color: var(--muted); }
 .quick-preview b { color: var(--text); }
 .badge { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 6px; margin-left: 4px; border-radius: 99px; background: var(--accent); color: #fff; font-size: 12px; }
@@ -798,7 +798,8 @@ button.row:active, .row-main:active { background: var(--surface-2); }
 .field input:focus, .field select:focus { outline: none; border-color: var(--accent); }
 .field.inline { grid-template-columns: 1fr 130px; align-items: center; }
 .field.inline > span { color: var(--text); font-size: 15px; }
-.field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.field-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.field-row input, .field-row select { min-width: 0; width: 100%; }
 .amount-field input { font-size: 28px; font-weight: 600; min-height: 56px; font-variant-numeric: tabular-nums; }
 
 .seg { display: flex; background: var(--surface-2); border-radius: 11px; padding: 3px; }
@@ -1000,7 +1001,70 @@ button.budget-item { display: block; width: 100%; text-align: left; }
 .check-line input { flex: none; width: 18px; height: 18px; margin-top: 2px; accent-color: var(--accent); }
 .goal-history { display: grid; gap: 4px; }
 .goal-history div { display: flex; justify-content: space-between; gap: 10px; padding: 7px 10px; border-radius: 10px; background: var(--surface-2); font-size: 13px; }
-.field select:disabled, .seg input:disabled + span { opacity: 0.55; cursor: default; }
+.field select:disabled, .field input:disabled, .seg input:disabled + span { opacity: 0.55; cursor: default; }
+
+/* ---------- พิมพ์หลายรายการ / แบ่งรายรับ ---------- */
+
+.entry-list, .rule-list { display: grid; gap: 10px; }
+.entry-total { margin: 0; }
+.entry-card { --c: var(--muted); color: var(--text); display: grid; grid-template-columns: minmax(0, 1fr) 96px 34px; gap: 6px; align-items: center; padding: 10px; border: 1px solid var(--line); border-left: 4px solid var(--c); border-radius: 12px; background: var(--surface); }
+.entry-card.expense { --c: var(--accent); }
+.entry-card.income { --c: var(--success); }
+.entry-transfer { font-size: 14px; padding-left: 4px; }
+.entry-more { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.entry-more [name=category], .entry-card.transfer [name=date] { grid-column: 1 / -1; }
+.rule-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 34px; gap: 6px; padding: 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.rule-row [name=target] { grid-column: 1 / 3; }
+.entry-card input, .entry-card select, .rule-row input, .rule-row select { width: 100%; min-width: 0; min-height: 40px; padding: 0 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); font-size: 16px; -webkit-appearance: none; appearance: none; }
+.entry-card .entry-more select, .entry-card .entry-more input { font-size: 14px; min-height: 36px; background-color: var(--surface-2); }
+.entry-card input[name=amount] { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+.entry-card input.bad { border-color: var(--danger); background: var(--danger-soft); }
+.entry-card .icon-btn, .rule-row .icon-btn { width: 34px; height: 40px; }
+.entry-card select, .rule-row select { padding-right: 26px; background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%); background-position: calc(100% - 15px) 50%, calc(100% - 10px) 50%; background-size: 5px 5px; background-repeat: no-repeat; }
+.split-link { justify-self: start; font-size: 14px; }
+
+/* ---------- เตือนเงินใกล้หมด / บัตรเครดิต ---------- */
+
+.suggest.low { border-color: #f3b4b0; background: #fff5f4; }
+.suggest.low > b { color: var(--danger); }
+.suggest.split { border-color: #a7e3cd; background: #f3fcf8; }
+.wallet-card.is-low { border-color: var(--danger); }
+.wallet-card.is-low b { color: var(--danger); }
+.wallet-card .wsub { font-size: 11.5px; color: var(--muted); }
+
+/* บิลที่ยอดไม่เท่ากันทุกเดือน: แถบยอดรอบถัดไปใต้แถว */
+.row.has-next { flex-wrap: wrap; }
+.row.has-next .row-main { flex: 1 1 0; align-self: auto; }
+.bill-next { display: flex; justify-content: space-between; gap: 10px; flex: 0 0 100%; min-height: 36px; align-items: center; padding: 6px 10px; border-radius: 10px; background: var(--surface-2); font-size: 13px; text-align: left; }
+.bill-next .link { font-size: 13px; }
+
+.goal-history button { display: flex; justify-content: space-between; align-items: center; gap: 10px; min-height: 40px; padding: 7px 10px; border-radius: 10px; background: var(--surface-2); font-size: 14px; text-align: left; }
+.month-parts { display: block; font-size: 12px; color: var(--accent); }
+
+.adv-rows { display: grid; gap: 8px; }
+.adv-row { display: grid; grid-template-columns: minmax(0, 1fr) 110px 32px; gap: 8px; align-items: center; }
+.adv-mine > span:first-child { padding-left: 12px; font-size: 15px; }
+.adv-mine { margin-top: 8px; }
+[data-advance] .btn-row { flex-wrap: wrap; }
+.adv-total { display: grid; gap: 4px; margin-bottom: 10px; }
+.adv-total b { font-size: 20px; }
+[data-advance] { display: grid; gap: 10px; }
+[data-advance] p { margin: 0; }
+
+/* ---------- ปฏิทินเงิน ---------- */
+
+.mcal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; padding: 10px 6px; }
+.mcal-dow { padding-bottom: 4px; font-size: 11px; color: var(--muted); text-align: center; }
+.mcal-day { display: flex; flex-direction: column; align-items: center; min-height: 54px; padding: 4px 0; border-radius: 10px; font-size: 10.5px; line-height: 1.35; font-variant-numeric: tabular-nums; overflow: hidden; }
+.mcal-day .d { position: relative; font-size: 13.5px; }
+.mcal-day .out, .mcal-out { color: #b4532a; }
+.mcal-day .in { color: var(--income); }
+.mcal-day.future .d { color: var(--muted); }
+.mcal-day.today .d { color: var(--accent); font-weight: 700; }
+.mcal-day.sel { background: var(--accent-soft); box-shadow: inset 0 0 0 1.5px var(--accent); }
+.mcal-day i.due, .cal-legend i.due { width: 6px; height: 6px; border-radius: 50%; background: #f5a50b; }
+.mcal-day i.due { position: absolute; top: 2px; right: -8px; }
+.cal-add { width: 100%; margin-top: 10px; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; }

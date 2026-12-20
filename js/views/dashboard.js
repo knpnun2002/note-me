@@ -173,6 +173,7 @@ export function render(root) {
           <a class="card pad money-line" href="#/money">
             ใช้ได้วันละ ~<b>${money(Math.floor(safe.perDay))}</b> · อีก ${safe.daysLeft} วันสิ้นเดือน
             ${pendingSlips ? `<div class="warn">สลิปรอยืนยัน ${pendingSlips} รายการ ›</div>` : ''}
+            ${F.lowWallets().map(({ w, value }) => `<div class="warn">${esc(w.name)} ${F.isCredit(w) ? 'เหลือวงเงิน' : 'ใช้ได้อีก'} ${money(value)} ต่ำกว่าที่ตั้งเตือนไว้ ›</div>`).join('')}
           </a>
           ${summaryCard(s)}
           <div class="quick-money">

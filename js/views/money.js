@@ -7,15 +7,23 @@ import * as slips from '../slips.js';
 import * as pp from '../promptpay.js';
 import { esc, uid, today, monthOf, addMonths, fmtMonth, fmtDate, relDay, money, parseAmount, dayDiff, COLORS } from '../utils.js';
 import { icon, openSheet, confirmBox, toast, progress, colorPicker, emptyState, startSwipe, shareOrCopy, secTitle } from '../ui.js';
-import { catOf, walletSelect } from './common.js';
+import { catOf, walletSelect, saveTx } from './common.js';
 import { categoryChips, bindCategoryAdd, editCategory, manageCategories } from './categories.js';
 import { billItems } from './billitems.js';
 import { openCategory } from './catdetail.js';
 import { goalsTab, goalCard, editGoal, addToGoal, goalOfTx, syncGoalTx, removeGoalTx } from './goals.js';
+import { openMultiEntry, reviewEntries, fillDefaults, totalsText } from './multientry.js';
+import { editSplitRules, splitIncome, splitCount, undoSplit } from './alloc.js';
+import { moneyCal, cardRow } from './moneycal.js';
+import { advanceTab, advanceRow, advanceSheet, editAdvance } from './advance.js';
 
 let tab = 'overview';
 let month = monthOf(today());
-let loanMode = 'loans';
+let loanMode = 'loans'; // loans | splits | advance
+let listMode = 'list'; // list | cal
+let calDay = today();
+
+const firstCalDay = (mk) => (mk === monthOf(today()) ? today() : `${mk}-01`);
 
 const TABS = { overview: 'ภาพรวม', list: 'รายการ', bills: 'บิล', loans: 'ยืม/หาร', goals: 'เป้าออม' };
 
@@ -64,15 +72,33 @@ export function render(root) {
       case 'add':
         if (tab === 'bills') return editBill();
         if (tab === 'goals') return editGoal();
-        if (tab === 'loans') return loanMode === 'loans' ? editLoan() : editSplit();
-        return editTransaction();
+        if (tab === 'loans') return { loans: editLoan, splits: editSplit, advance: editAdvance }[loanMode]();
+        return editTransaction(null, 'expense', tab === 'list' && listMode === 'cal' && calDay <= today() ? { date: calDay } : {});
       case 'scan':
         return fileInput.click();
       case 'menu':
         return moneyMenu(root);
       case 'month':
         month = el.dataset.d === '0' ? monthOf(today()) : addMonths(month, Number(el.dataset.d));
+        calDay = firstCalDay(month);
         return render(root);
+      case 'list-mode':
+        listMode = el.value;
+        // ปฏิทินดูเดือนข้างหน้าได้ แต่รายการมีถึงแค่เดือนนี้
+        if (listMode === 'list' && month > monthOf(today())) month = monthOf(today());
+        if (monthOf(calDay) !== month) calDay = firstCalDay(month);
+        return render(root);
+      case 'cal-day':
+        calDay = el.dataset.date;
+        return render(root);
+      case 'multi':
+        return openMultiEntry(root.querySelector('[data-quick]').elements.text.value.trim());
+      case 'split-income':
+        return splitIncome(store.get('transactions', id));
+      case 'pay-card':
+        return payCard(store.get('wallets', id));
+      case 'top-up':
+        return topUp(store.get('wallets', id));
       case 'tx':
         return editTransaction(store.get('transactions', id));
       case 'confirm':
@@ -95,6 +121,8 @@ export function render(root) {
       }
       case 'bill':
         return editBill(store.get('recurring', id));
+      case 'bill-months':
+        return billMonthsSheet(store.get('recurring', id));
       case 'bill-suggest-add': {
         const s = F.billSuggestions().find((x) => x.key === el.dataset.key);
         return s && editBill(null, s);
@@ -115,6 +143,8 @@ export function render(root) {
         return loanSheet(store.get('loans', id));
       case 'split':
         return splitSheet(store.get('splits', id));
+      case 'advance':
+        return advanceSheet(store.get('splits', id), { qr: qrSheet });
       case 'goal':
         return editGoal(store.get('goals', id));
       case 'goal-add':
@@ -127,22 +157,27 @@ export function render(root) {
   if (quick) {
     const preview = root.querySelector('[data-preview]');
     const input = quick.elements.text;
-    input.oninput = () => (preview.innerHTML = input.value.trim() ? quickPreview(F.parseMoney(input.value)) : '');
+    input.oninput = () => {
+      input.style.height = 'auto';
+      input.style.height = `${input.scrollHeight}px`;
+      const list = F.parseMoneyList(input.value);
+      preview.innerHTML = !list.length ? '' : list.length === 1 ? quickPreview(list[0]) : `${totalsText(list)} · กด Enter เพื่อตรวจก่อนบันทึก`;
+    };
+    // Enter = บันทึก, Shift+Enter = ขึ้นบรรทัดใหม่
+    input.onkeydown = (e) => {
+      if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
+      e.preventDefault();
+      quick.requestSubmit();
+    };
     quick.onsubmit = (e) => {
       e.preventDefault();
-      const p = F.parseMoney(input.value);
-      if (!p.amount) return toast('ใส่จำนวนเงินด้วย เช่น กาแฟ 65');
-      const tx = saveTx({
-        type: p.type,
-        amount: p.amount,
-        payee: p.type === 'transfer' ? '' : p.payee,
-        categoryId: p.categoryId,
-        walletId: p.walletId || F.defaultWalletId(),
-        toWalletId: p.toWalletId,
-        date: p.date || today(),
-      });
+      const list = F.parseMoneyList(input.value);
+      if (list.length > 1) return reviewEntries(list);
+      if (!list[0]?.amount) return toast('ใส่จำนวนเงินด้วย เช่น กาแฟ 65');
+      const tx = saveTx(fillDefaults(list[0]));
       toast(`บันทึก ${money(tx.amount)}${tx.type === 'transfer' ? ' · โอน' : ` · ${catOf(tx.categoryId).name}`} · ${F.wallet(tx.walletId)?.name || ''}`);
-      setTimeout(() => root.querySelector('[data-quick] input')?.focus(), 0);
+      if (F.canSplit(tx)) return splitIncome(tx);
+      setTimeout(() => root.querySelector('[data-quick] textarea')?.focus(), 0);
     };
   }
 
@@ -157,32 +192,24 @@ export function render(root) {
   };
 }
 
-function quickPreview(p) {
+function quickPreview(raw) {
+  const p = fillDefaults(raw);
   const parts = [];
   if (p.type === 'transfer') parts.push(`โอน ${esc(F.wallet(p.walletId)?.name || '')} → ${esc(F.wallet(p.toWalletId)?.name || '')}`);
   else parts.push(p.type === 'income' ? 'รายรับ' : 'รายจ่าย');
   parts.push(p.amount ? `<b>${money(p.amount)}</b>` : '<span class="warn">ยังไม่มียอด</span>');
   if (p.type !== 'transfer') parts.push(esc(catOf(p.categoryId).name));
-  if (p.type !== 'transfer') parts.push(esc(F.wallet(p.walletId || F.defaultWalletId())?.name || ''));
-  parts.push(relDay(p.date || today()));
+  if (p.type !== 'transfer') parts.push(esc(F.wallet(p.walletId)?.name || ''));
+  parts.push(relDay(p.date));
   return parts.join(' · ');
-}
-
-function saveTx(fields, { confirm = true } = {}) {
-  const tx = { ...fields, createdAt: fields.createdAt || Date.now() };
-  if (confirm) delete tx.status;
-  if (tx.type !== 'transfer') delete tx.toWalletId;
-  const saved = store.put('transactions', tx);
-  F.rememberPayee(saved);
-  if (saved.walletId && saved.walletId !== store.settings().lastWalletId) store.setSettings({ lastWalletId: saved.walletId }, { silent: true });
-  return saved;
 }
 
 function confirmTx(t) {
   if (!t) return;
   if (!(t.amount > 0)) return editTransaction(t);
-  saveTx(t);
+  const saved = saveTx(t);
   toast(`ยืนยันแล้ว ${money(t.amount)}`);
+  splitIncome(saved);
 }
 
 async function confirmAll() {
@@ -232,8 +259,14 @@ function overview() {
   const upcoming = F.upcomingBills();
   const suggestions = F.billSuggestions();
   const ws = F.wallets();
-  const total = ws.reduce((n, w) => n + (F.walletBalance(w) ?? 0), 0);
-  const allSet = ws.length && ws.every((w) => w.initialBalance != null);
+  const cashWs = F.cashWallets();
+  const total = cashWs.reduce((n, w) => n + (F.walletBalance(w) ?? 0), 0);
+  const allSet = cashWs.length && cashWs.every((w) => w.initialBalance != null);
+  const cards = F.cardBills();
+  const low = F.lowWallets();
+  const lowIds = new Set(low.map((x) => x.w.id));
+  const unsplit = F.unsplitIncome().slice(0, 3);
+  const collect = F.advancesDue();
   const mk = monthOf(today());
   const sum = L.monthSummary(mk);
   const left = Math.max(0, s.left);
@@ -260,16 +293,27 @@ function overview() {
       ${s.left < 0 ? `<p class="hero-note">ใช้เกินไป ${money(-s.left)} เดือนหน้าค่อยว่ากันใหม่ 🌱</p>` : ''}
       <p class="hint">${
         s.mode === 'wallets'
-          ? `คิดจากเงินในกระเป๋า ${money(s.cash)} หักบิลที่ยังไม่จ่ายและเงินที่ออมไว้`
+          ? `คิดจากเงินในกระเป๋า ${money(s.cash)} หัก${s.owed ? `ยอดค้างบัตร ${money(s.owed)} ` : ''}บิลที่ยังไม่จ่ายและเงินที่ออมไว้`
           : `คิดจากรายรับเดือนนี้ ${money(s.income)} · <button class="link" data-act="set-balances">ใส่ยอดในกระเป๋า</button> เพื่อคิดจากเงินที่มีจริง`
       }</p>
     </section>
 
     <form class="card money-quick" data-quick autocomplete="off">
-      <input name="text" placeholder="พิมพ์หรือพูด เช่น กาแฟ 65 ทรูมันนี่" enterkeyhint="done" aria-label="บันทึกด่วน">
+      <textarea name="text" rows="1" placeholder="เช่น กาแฟ 65, ข้าว 50 make" enterkeyhint="done" aria-label="บันทึกด่วน"></textarea>
+      <button type="button" class="icon-btn accent" data-act="multi" aria-label="พิมพ์หลายรายการ">${icon('list', 20)}</button>
       <button type="button" class="icon-btn accent" data-act="scan" aria-label="สแกนสลิป">${icon('scan', 20)}</button>
     </form>
     <p class="quick-preview" data-preview></p>
+
+    ${low.length ? `<div class="card pad suggest low"><b>เงินใกล้หมด</b>${low.map(lowRow).join('')}</div>` : ''}
+    ${unsplit
+      .map(
+        (t) => `<div class="card pad suggest split" data-id="${t.id}">
+          <div><b>รายรับยังไม่ได้แบ่ง</b> <span class="muted small">${relDay(t.date)}</span></div>
+          <div class="row-between small"><span>${esc(t.payee || t.note || catOf(t.categoryId).name)} ${money(t.amount)}</span><button class="btn btn-sm btn-primary" data-act="split-income">แบ่งตามกฎ</button></div>
+        </div>`
+      )
+      .join('')}
 
     ${
       pend.length
@@ -291,16 +335,19 @@ function overview() {
       .join('')}
 
     <div class="section-label row-between"><span>บิลที่ใกล้ถึง</span><button class="link" data-tab="bills">ทั้งหมด</button></div>
-    <div class="list card">${upcoming.length ? upcoming.map(billRow).join('') : emptyState('ไม่มีบิลที่ต้องจ่ายเร็วๆ นี้')}</div>
+    <div class="list card">${upcoming.length + cards.length ? cards.map(cardRow).join('') + upcoming.map(billRow).join('') : emptyState('ไม่มีบิลที่ต้องจ่ายเร็วๆ นี้')}</div>
+
+    ${collect.length ? `<div class="section-label"><span>ถึงเวลาเก็บเงินคืน</span></div><div class="list card">${collect.map(advanceRow).join('')}</div>` : ''}
 
     <div class="section-label row-between"><span>กระเป๋า${allSet ? ` · รวม ${money(total)}` : ''}</span><button class="link" data-act="add-wallet">+ เพิ่ม</button></div>
     <div class="wallet-strip">
       ${ws
         .map(
-          (w) => `<button class="wallet-card" data-act="wallet" data-id="${w.id}" style="--c:${w.color}">
+          (w) => `<button class="wallet-card ${lowIds.has(w.id) ? 'is-low' : ''}" data-act="wallet" data-id="${w.id}" style="--c:${w.color}">
             <span class="wbadge">${esc(w.badge || w.name.slice(0, 2))}</span>
             <span class="wname">${esc(w.name)}</span>
-            <b class="${F.walletBalance(w) == null ? 'muted' : ''}">${F.fmtBalance(w)}</b>
+            <b class="${!F.isCredit(w) && F.walletBalance(w) == null ? 'muted' : ''}">${F.fmtBalance(w)}</b>
+            ${F.isCredit(w) && w.limit > 0 ? `<span class="wsub">เหลือวงเงิน ${money(F.cardInfo(w).available)}</span>` : ''}
             ${reserved.get(w.id) ? `<span class="wsaved">ออม ${money(reserved.get(w.id))}</span>` : ''}
           </button>`
         )
@@ -312,6 +359,12 @@ function overview() {
     ${budgetCard(sum)}
     ${categoryCard(sum)}
   `;
+}
+
+function lowRow({ w, value }) {
+  const credit = F.isCredit(w);
+  return `<div class="row-between small" data-id="${w.id}"><span>${esc(w.name)} ${credit ? 'เหลือวงเงิน' : 'ใช้ได้อีก'} <b>${money(value)}</b> <span class="muted">(ตั้งเตือนไว้ ${money(w.lowAt)})</span></span>
+    <button class="btn btn-sm" data-act="${credit ? 'pay-card' : 'top-up'}">${credit ? 'จ่ายบัตร' : 'โอนเข้า'}</button></div>`;
 }
 
 function pendingRow(t) {
@@ -402,11 +455,16 @@ function monthNav() {
   return `<div class="nav-row">
     <button class="icon-btn" data-act="month" data-d="-1" aria-label="เดือนก่อน">${icon('left')}</button>
     <button class="link" data-act="month" data-d="0">${fmtMonth(month)}</button>
-    <button class="icon-btn" data-act="month" data-d="1" aria-label="เดือนถัดไป" ${month >= cur ? 'disabled' : ''}>${icon('right')}</button>
+    <button class="icon-btn" data-act="month" data-d="1" aria-label="เดือนถัดไป" ${month >= (listMode === 'cal' ? addMonths(cur, 12) : cur) ? 'disabled' : ''}>${icon('right')}</button>
   </div>`;
 }
 
 function list() {
+  const seg = `<div class="seg seg-sm loan-seg">
+    <label><input type="radio" name="listmode" value="list" data-act="list-mode" ${listMode === 'list' ? 'checked' : ''}><span>รายการ</span></label>
+    <label><input type="radio" name="listmode" value="cal" data-act="list-mode" ${listMode === 'cal' ? 'checked' : ''}><span>ปฏิทิน</span></label>
+  </div>`;
+  if (listMode === 'cal') return `${seg}${monthNav()}${moneyCal(month, calDay, { txRow, billRow })}`;
   const pend = pending();
   const txs = L.monthTransactions(month);
   const byDate = new Map();
@@ -415,6 +473,7 @@ function list() {
     byDate.get(t.date).push(t);
   }
   return `
+    ${seg}
     ${monthNav()}
     ${pend.length ? `<div class="section-label row-between"><span>รอยืนยัน <b class="badge">${pend.length}</b></span><button class="link" data-act="confirm-all">ยืนยันทั้งหมด</button></div><div class="list card">${pend.map(pendingRow).join('')}</div>` : ''}
     ${
@@ -447,7 +506,7 @@ export function txRow(t) {
   const c = cats[0];
   const catText = cats.map((x) => x.name).join(' + ');
   const title = t.payee || t.note || catText;
-  const sub = [t.payee || t.note ? catText : '', w?.name || L.PAY_METHODS[t.method], t.excluded ? 'ยืม/หาร' : '', t.taxTag ? 'ลดหย่อนภาษี' : ''].filter(Boolean).join(' · ');
+  const sub = [(t.payee || t.note) && (t.categoryId || !t.excluded) ? catText : '', w?.name || L.PAY_METHODS[t.method], !t.excluded ? '' : F.isAdvance(store.get('splits', t.splitId)) ? 'จ่ายแทน' : 'ยืม/หาร', t.taxTag ? 'ลดหย่อนภาษี' : ''].filter(Boolean).join(' · ');
   return `<button class="row tx-row" data-act="tx" data-id="${t.id}">
     <span class="avatar" style="--c:${c.color}">${esc(title.trim().slice(0, 1))}</span>
     <span class="row-text"><span class="row-title">${esc(title)}${t.recurringId ? ` <span class="tag">${icon('repeat', 12)}</span>` : ''}${t.slipHash ? ` <span class="tag">${icon('scan', 12)}</span>` : ''}</span>${sub ? `<span class="row-sub">${esc(sub)}</span>` : ''}</span>
@@ -488,18 +547,24 @@ function billsTab() {
                     ? '<span class="chip-done">ผ่อนครบ</span>'
                     : !b
                       ? '<span class="muted small">ยังไม่ถึงรอบ</span>'
+                      : b.skipped
+                        ? '<span class="muted small">ไม่มียอด</span>'
                       : b.paid
                         ? '<span class="chip-done">จ่ายแล้ว ✓</span>'
                         : r.type === 'income'
                           ? '<span class="muted small">รอรับ</span>'
                           : `<button class="btn btn-sm" data-act="pay-bill" data-mk="${mk}">บันทึกจ่าย</button>`;
-                return `<div class="row" data-id="${r.id}">
+                const amount = !r.variable ? money(r.amount) : !b ? '' : b.skipped ? '' : b.paid ? money(F.billPayment(r, mk)?.amount ?? b.amount) : money(b.amount);
+                // บิลยอดไม่คงที่: โชว์ยอดรอบถัดไปและทางลัดไปใส่ยอด
+                const next = r.variable && r.active ? F.billRounds(r, addMonths(mk, 1), 1)[0] : null;
+                return `<div class="row ${next ? 'has-next' : ''}" data-id="${r.id}">
                   <button class="row-main" data-act="bill">
                     <span class="swatch" style="--c:${c.color}"></span>
                     <span class="row-text"><span class="row-title">${esc(r.name)}</span>
-                    <span class="row-sub">ทุกวันที่ ${r.day}${r.installments ? ` · งวด ${index || r.installments}/${r.installments}` : ''}${r.auto !== false ? ' · บันทึกอัตโนมัติ' : ''} · ${money(r.amount)}</span></span>
+                    <span class="row-sub">ทุกวันที่ ${r.day}${r.installments ? ` · งวด ${index || r.installments}/${r.installments}` : ''}${r.auto !== false ? ' · บันทึกอัตโนมัติ' : ''}${amount ? ` · ${amount}` : ''}</span></span>
                   </button>
                   ${status}
+                  ${next ? `<button class="bill-next" data-act="bill-months"><span>${fmtMonth(next.mk)} <b>${next.skipped ? 'ไม่มียอด' : money(next.amount)}</b></span><span class="link">แก้ยอด / เพิ่มรายการ</span></button>` : ''}
                 </div>`;
               })
               .join('')
@@ -509,14 +574,22 @@ function billsTab() {
 }
 
 function payBillSheet(r, mk) {
+  const bill = F.billDue(r, mk);
+  const next = r.variable ? F.billRounds(r, addMonths(mk, 1), 1)[0] : null;
   openSheet({
     title: `จ่าย ${r.name}`,
     body: `<form class="form" novalidate>
-      <label class="field amount-field"><span>ยอดที่จ่าย</span><input name="amount" inputmode="decimal" value="${r.amount}"></label>
+      <label class="field amount-field"><span>ยอดที่จ่าย</span><input name="amount" inputmode="decimal" value="${bill?.amount || ''}" placeholder="0"></label>
+      ${r.variable && F.installmentsIn(r, mk).length ? `<p class="hint">ในบิลนี้: ${[r.base > 0 && `ยอดหลัก ${money(r.base)}`, ...F.installmentsIn(r, mk).map((x) => `${partName(x)} ${money(x.p.amount)}`)].filter(Boolean).join(' · ')}</p>` : ''}
       <div class="field-row">
         <label class="field"><span>จ่ายจาก</span>${walletSelect('walletId', r.walletId || F.defaultWalletId())}</label>
         <label class="field"><span>วันที่</span><input name="date" type="date" value="${today()}"></label>
       </div>
+      ${
+        next
+          ? `<label class="field"><span>ยอดรอบถัดไป · ${fmtMonth(next.mk)} (ถ้ามี)</span><input name="next" inputmode="decimal" value="${next.amount || ''}" placeholder="เว้นว่าง = ไม่มียอด"></label>`
+          : ''
+      }
       <div class="sheet-actions"><button class="btn btn-primary grow">บันทึกว่าจ่ายแล้ว</button></div>
     </form>`,
     onMount(sheet, close) {
@@ -525,10 +598,193 @@ function payBillSheet(r, mk) {
         e.preventDefault();
         const amount = parseAmount(form.elements.amount.value);
         if (!(amount > 0)) return toast('ใส่ยอดก่อน');
-        F.payBill({ ...r, amount }, mk, { walletId: form.elements.walletId.value, date: form.elements.date.value || today() });
+        const nextAmount = next ? readMonthAmount(form.elements.next) : 0;
+        if (Number.isNaN(nextAmount)) return toast('ยอดรอบถัดไปต้องเป็นตัวเลข');
+        store.batch(() => {
+          F.payBill({ ...r, amount }, mk, { walletId: form.elements.walletId.value, date: form.elements.date.value || today() });
+          if (next) F.setBillAmounts(r.id, { [next.mk]: nextAmount });
+        });
         close();
         toast(`จ่าย ${r.name} แล้ว`);
       };
+    },
+  });
+}
+
+// เว้นว่าง = 0 (ไม่มียอดเดือนนั้น), พิมพ์ผิด = NaN
+function readMonthAmount(input) {
+  if (!input.value.trim()) return 0;
+  const v = parseAmount(input.value);
+  return v >= 0 ? v : NaN;
+}
+
+// "หูฟัง 1/3" สำหรับของผ่อน, "Netflix" สำหรับแพ็กเสริมเดือนเดียวหรือไม่มีกำหนด
+const partName = ({ p, n }) => `${esc(p.name)}${p.months > 1 ? ` ${n}/${p.months}` : ''}`;
+
+// ใส่ยอดล่วงหน้าของแต่ละเดือน และของผ่อน/แพ็กเสริม สำหรับบิลที่ยอดไม่เท่ากันทุกเดือน
+function billMonthsSheet({ id }) {
+  const bill = () => store.get('recurring', id);
+  openSheet({
+    title: `ยอดรายเดือน: ${bill().name}`,
+    body: `<form class="form" novalidate>
+      <div class="field">
+        <div class="row-between"><span class="muted small">ของผ่อน / แพ็กเสริม</span><button type="button" class="link" data-buy>+ เพิ่มรายการ</button></div>
+        <div data-purchases></div>
+      </div>
+      <p class="muted small">ยอดที่ต้องจ่ายแต่ละเดือน แอปรวม${bill().base > 0 ? `ยอดหลัก ${money(bill().base)} กับ` : ''}รายการข้างบนให้แล้ว แก้ตัวเลขให้ตรงกับยอดจริงได้ เดือนที่เว้นว่างแปลว่าไม่มียอด</p>
+      <div class="stack" data-months></div>
+      <div class="sheet-actions"><button class="btn btn-primary grow">บันทึกยอด</button></div>
+    </form>`,
+    onMount(sheet, close) {
+      const form = sheet.querySelector('form');
+      const inputs = () => [...sheet.querySelectorAll('[data-months] input:not(:disabled)')];
+      const total = (r, mk) => F.billDue(r, mk)?.amount || 0;
+
+      // typed: ยอดที่พิมพ์ค้างไว้ของแต่ละเดือน เก็บไว้ไม่ให้หายตอนเพิ่มของผ่อน
+      const draw = (typed = {}) => {
+        const r = bill();
+        const mk = monthOf(today());
+        const active = (r.purchases || []).filter((p) => F.purchaseEnd(p) >= mk);
+        sheet.querySelector('[data-purchases]').innerHTML = active.length
+          ? `<div class="goal-history">${active
+              .map((p) => `<button type="button" data-purchase="${p.id}"><span>${esc(p.name)} <small class="muted">${p.months > 1 ? `${p.months} เดือน · ${shortMonth(p.start)}–${shortMonth(F.purchaseEnd(p))}` : p.months ? `เฉพาะ ${shortMonth(p.start)}` : `ทุกเดือน ตั้งแต่ ${shortMonth(p.start)}`}</small></span><b>${money(p.amount)}</b></button>`)
+              .join('')}</div>`
+          : '<p class="hint">ยังไม่มี ใส่ของที่ผ่อนหรือแพ็กเสริมตรงนี้ครั้งเดียว แอปจะบวกเข้าเดือนที่ต้องจ่ายให้</p>';
+        const lastMonth = active.filter((p) => p.months).map(F.purchaseEnd).sort().at(-1) || mk;
+        const rounds = F.billRounds(r, mk, 60).filter((b, i) => i < 6 || b.mk <= lastMonth);
+        sheet.querySelector('[data-months]').innerHTML =
+          rounds
+            .map((b) => {
+              const done = b.paid && !b.skipped;
+              const value = done ? (F.billPayment(r, b.mk)?.amount ?? b.amount) : (typed[b.mk] ?? (b.amount || ''));
+              const parts = F.installmentsIn(r, b.mk);
+              return `<label class="field inline"><span>${fmtMonth(b.mk)} <small class="muted">${done ? 'จ่ายแล้ว ✓' : `วันที่ ${Number(b.date.slice(8))}`}</small>${
+                parts.length ? `<small class="month-parts">${parts.map(partName).join(', ')}</small>` : ''
+              }</span>
+                <input name="${b.mk}" inputmode="decimal" value="${esc(value)}" placeholder="ไม่มียอด" ${done ? 'disabled' : ''}></label>`;
+            })
+            .join('') || emptyState('บิลนี้ไม่มีรอบที่ต้องจ่ายแล้ว');
+      };
+      draw();
+
+      // บันทึกของผ่อนทันที แล้วบวก/ลบยอดที่พิมพ์ค้างไว้ตามงวดที่เปลี่ยน
+      const change = (purchases) => {
+        const before = bill();
+        const typed = Object.fromEntries(inputs().map((i) => [i.name, i.value]));
+        F.setPurchases(id, purchases);
+        const after = bill();
+        for (const mk of Object.keys(typed)) {
+          const v = readMonthAmount({ value: typed[mk] });
+          if (Number.isNaN(v)) continue;
+          if (v === total(before, mk)) delete typed[mk]; // ไม่ได้แก้ ใช้ยอดใหม่จากแอป
+          else {
+            const sum = (r) => F.installmentsIn(r, mk).reduce((n, x) => n + x.p.amount, 0);
+            typed[mk] = String(Math.max(0, Math.round((v + sum(after) - sum(before)) * 100) / 100) || '');
+          }
+        }
+        draw(typed);
+      };
+      sheet.querySelector('[data-buy]').onclick = () => purchaseSheet(bill(), null, change);
+      sheet.querySelector('[data-purchases]').onclick = (e) => {
+        const row = e.target.closest('[data-purchase]');
+        if (row) purchaseSheet(bill(), bill().purchases.find((p) => p.id === row.dataset.purchase), change);
+      };
+
+      form.onsubmit = (e) => {
+        e.preventDefault();
+        const list = inputs();
+        const totals = Object.fromEntries(list.map((i) => [i.name, readMonthAmount(i)]));
+        const bad = list.find((i) => Number.isNaN(totals[i.name]));
+        if (bad) {
+          toast('ใส่ยอดเป็นตัวเลข');
+          return bad.focus();
+        }
+        F.setBillAmounts(id, totals);
+        close();
+        toast('บันทึกยอดรายเดือนแล้ว');
+      };
+    },
+  });
+}
+
+const shortMonth = (mk) => fmtDate(`${mk}-01`).replace(/^1 /, '');
+
+// ของผ่อนหรือแพ็กเสริมหนึ่งรายการ onChange รับรายการชุดใหม่ทั้งหมด
+function purchaseSheet(r, item, onChange) {
+  const isNew = !item;
+  const others = (r.purchases || []).filter((p) => p.id !== item?.id);
+  const starts = F.billRounds(r, monthOf(today()), 4).filter((b) => !b.paid || b.skipped).map((b) => b.mk);
+  if (item && !starts.includes(item.start)) starts.unshift(item.start);
+  if (!starts.length) return toast('บิลนี้ไม่มีรอบที่ต้องจ่ายแล้ว');
+  // ของผ่อนที่ซื้อวันนี้มักเริ่มจ่ายรอบหน้า ส่วนแพ็กเสริมของบิลที่มียอดหลักมักอยู่ในบิลรอบนี้เลย
+  const start = item?.start || (!(r.base > 0) && starts.find((mk) => mk > monthOf(today()))) || starts[0];
+  const forever = !!item && !item.months;
+  openSheet({
+    title: isNew ? 'เพิ่มรายการในบิล' : 'แก้ไขรายการในบิล',
+    body: `<form class="form" novalidate>
+      <label class="field"><span>ชื่อ</span><input name="name" value="${esc(item?.name || '')}" placeholder="เช่น Netflix, แพ็กเน็ตเสริม, หูฟัง" maxlength="40" autofocus></label>
+      <div class="field-row">
+        <label class="field"><span>เดือนละ (บาท)</span><input name="amount" inputmode="decimal" value="${item?.amount || ''}" placeholder="0"></label>
+        <label class="field"><span>กี่เดือน</span><input name="months" type="number" inputmode="numeric" min="1" max="48" value="${item?.months || 1}" ${forever ? 'disabled' : ''}></label>
+      </div>
+      <label class="check-line"><input type="checkbox" name="forever" ${forever ? 'checked' : ''}><span>ทุกเดือนจนกว่าจะยกเลิก</span></label>
+      <label class="field"><span>เริ่มบิลรอบ</span><select name="start">${starts.map((mk) => `<option value="${mk}" ${mk === start ? 'selected' : ''}>${fmtMonth(mk)}</option>`).join('')}</select></label>
+      <p class="items-status" data-sum></p>
+      <p class="hint">มีแค่เดือนเดียวใส่ 1 · ของที่ผ่อนมาแล้วใส่เฉพาะงวดที่เหลือ · ไม่ต้องจดเป็นรายจ่ายแยก แอปนับตอนจ่ายบิล</p>
+      <div class="sheet-actions">
+        ${isNew ? '' : `<button type="button" class="btn btn-danger-ghost" data-delete>${icon('trash', 18)} ลบ</button>`}
+        <button class="btn btn-primary grow">${isNew ? 'เพิ่ม' : 'บันทึก'}</button>
+      </div>
+    </form>`,
+    onMount(sheet, close) {
+      const form = sheet.querySelector('form');
+      const f = form.elements;
+      const read = () => ({
+        id: item?.id || uid(),
+        name: f.name.value.trim(),
+        amount: parseAmount(f.amount.value),
+        months: f.forever.checked ? null : Number(f.months.value),
+        start: f.start.value,
+      });
+      const valid = (p) => p.amount > 0 && (p.months === null || (Number.isInteger(p.months) && p.months >= 1 && p.months <= 48));
+      const show = () => {
+        const p = read();
+        sheet.querySelector('[data-sum]').textContent = !valid(p)
+          ? 'ใส่ยอดต่อเดือนและจำนวนเดือน'
+          : p.months === null
+            ? `${money(p.amount)} ทุกเดือน ตั้งแต่ ${shortMonth(p.start)}`
+          : p.months === 1
+            ? `จ่าย ${money(p.amount)} รอบ ${shortMonth(p.start)}`
+            : `${money(p.amount)} × ${p.months} เดือน = ${money(p.amount * p.months)} · ${shortMonth(p.start)} ถึง ${shortMonth(F.purchaseEnd(p))}`;
+      };
+      f.forever.onchange = () => {
+        f.months.disabled = f.forever.checked;
+        // ยกเลิกแพ็กที่เคยเป็นทุกเดือน: ตั้งให้จบที่รอบเดือนนี้ แก้ตัวเลขเองได้
+        if (!f.forever.checked && forever) {
+          const mk = monthOf(today());
+          let n = 1;
+          while (addMonths(item.start, n) <= mk) n++;
+          f.months.value = n;
+        }
+        show();
+      };
+      form.addEventListener('input', show);
+      show();
+      form.onsubmit = (e) => {
+        e.preventDefault();
+        const p = read();
+        if (!p.name) return f.name.focus();
+        if (!valid(p)) return toast('ใส่ยอดต่อเดือน และจำนวนเดือน 1–48');
+        close();
+        // แก้ของเดิมให้อยู่ตำแหน่งเดิม
+        onChange(isNew ? [...others, p] : r.purchases.map((x) => (x.id === p.id ? p : x)));
+        toast(isNew ? `เพิ่ม ${p.name} แล้ว` : 'แก้ไขแล้ว');
+      };
+      sheet.querySelector('[data-delete]')?.addEventListener('click', async () => {
+        if (!(await confirmBox(`ลบ "${item.name}"? ยอดเดือนที่ยังไม่จ่ายจะลดลงตาม บิลที่จ่ายไปแล้วไม่เปลี่ยน`, { ok: 'ลบ', danger: true }))) return;
+        close();
+        onChange(others);
+      });
     },
   });
 }
@@ -539,9 +795,11 @@ function loansTab() {
   const seg = `<div class="seg seg-sm loan-seg">
     <label><input type="radio" name="lmode" value="loans" data-act="loan-mode" ${loanMode === 'loans' ? 'checked' : ''}><span>ยืม / ให้ยืม</span></label>
     <label><input type="radio" name="lmode" value="splits" data-act="loan-mode" ${loanMode === 'splits' ? 'checked' : ''}><span>หารกับเพื่อน</span></label>
+    <label><input type="radio" name="lmode" value="advance" data-act="loan-mode" ${loanMode === 'advance' ? 'checked' : ''}><span>จ่ายแทน</span></label>
   </div>`;
+  if (loanMode === 'advance') return seg + advanceTab();
   if (loanMode === 'splits') {
-    const items = store.all('splits').sort((a, b) => b.date.localeCompare(a.date));
+    const items = store.all('splits').filter((s) => !F.isAdvance(s)).sort((a, b) => b.date.localeCompare(a.date));
     return `${seg}${
       items.length
         ? items
@@ -582,10 +840,15 @@ const defaultSplitCategory = () => (store.get('categories', 'c_food') ? 'c_food'
 
 // ---------- ฟอร์มรายการ ----------
 
-export function editTransaction(tx, type = 'expense') {
+// preset: ค่าที่เติมให้ล่วงหน้าของรายการใหม่ เช่น วันที่จากปฏิทิน
+export function editTransaction(tx, type = 'expense', preset = {}) {
+  // ส่วนที่จ่ายแทนแก้ที่รายการจ่ายแทน ยอดของแต่ละคนจะได้ตรงกัน
+  const advance = tx?.excluded && tx.splitId ? store.get('splits', tx.splitId) : null;
+  if (F.isAdvance(advance)) return advanceSheet(advance, { qr: qrSheet });
   const isNew = !tx;
   const isPending = tx?.status === 'pending';
-  tx ??= { type, amount: '', categoryId: '', date: today(), walletId: F.defaultWalletId(), payee: '', note: '' };
+  tx ??= { type, amount: '', categoryId: '', date: today(), walletId: F.defaultWalletId({ cash: type !== 'expense' }), payee: '', note: '', ...preset };
+  const splits = splitCount(tx);
   const bill = tx.recurringId ? store.get('recurring', tx.recurringId) : null;
   let categoryTouched = !!tx.categoryId && !isPending;
   // รายการโอนของเป้าออม: แก้ยอด/วันที่ได้ แต่ประเภทและกระเป๋าล็อกไว้ ไม่งั้นยอดในเป้าจะไม่ตรง
@@ -605,6 +868,7 @@ export function editTransaction(tx, type = 'expense') {
       <label class="field amount-field"><span>จำนวนเงิน (บาท)</span>
         <input name="amount" inputmode="decimal" placeholder="0" value="${tx.amount ?? ''}" ${isNew ? 'autofocus' : ''} autocomplete="off">
       </label>
+      ${goal || tx.splitId || tx.loanId ? '' : '<button type="button" class="link split-link" data-show="expense" data-to-advance>จ่ายแทนคนอื่น หรือมีส่วนของคนอื่นด้วย?</button>'}
       <label class="field" data-show="expense income"><span data-payee-label>${tx.type === 'income' ? 'ได้จาก' : 'จ่ายให้ / ร้าน'}</span>
         <input name="payee" value="${esc(tx.payee || '')}" placeholder="เช่น ร้านข้าวมันไก่, ลูกค้า" maxlength="60" autocomplete="off">
       </label>
@@ -625,6 +889,9 @@ export function editTransaction(tx, type = 'expense') {
         <select name="taxTag"><option value="">ไม่ใช่</option>${Object.entries(F.TAX_TAGS).map(([k, v]) => `<option value="${k}" ${tx.taxTag === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>
       </label>
       ${bill ? `<p class="hint">จับคู่กับบิล "${esc(bill.name)}" ${tx.billMonth ? `เดือน ${fmtMonth(tx.billMonth)}` : ''}</p>` : ''}
+      ${splits ? `<p class="hint">รายรับนี้แบ่งไปแล้ว ${splits} รายการ ถ้าแก้ยอด ส่วนที่แบ่งไว้จะไม่เปลี่ยนตาม</p>` : ''}
+      ${isNew ? '<button type="button" class="link split-link" data-show="income" data-rules>ตั้งกฎแบ่งรายรับอัตโนมัติ</button>' : ''}
+      ${tx.splitId && !tx.excluded ? '<p class="hint">ส่วนของเราจากรายการหาร/จ่ายแทน ถ้าจะแก้ยอดให้แก้ที่แท็บ "ยืม/หาร"</p>' : ''}
       ${tx.excluded ? '<p class="hint">รายการนี้มาจากยืม/หาร ไม่นับเป็นรายรับรายจ่าย แต่มีผลกับยอดในกระเป๋า</p>' : ''}
       <div class="sheet-actions">
         ${isNew ? '' : `<button type="button" class="btn btn-danger-ghost" data-delete>${icon('trash', 18)} ลบ</button>`}
@@ -654,6 +921,7 @@ export function editTransaction(tx, type = 'expense') {
         },
       });
       show();
+      sheet.querySelector('[data-rules]')?.addEventListener('click', editSplitRules);
       if (goal) f.walletId.disabled = f.toWalletId.disabled = true;
       f.amount.addEventListener('input', () => split.status());
       bindCategoryAdd(sheet);
@@ -706,21 +974,22 @@ export function editTransaction(tx, type = 'expense') {
         });
       }
 
-      form.onsubmit = (e) => {
-        e.preventDefault();
+      // อ่านค่าในฟอร์ม คืน null ถ้ายังกรอกไม่ครบ
+      const read = () => {
         const type = f.type.value;
-        if (type === 'expense' && split.incomplete()) return toast(`ใส่ราคาของ "${split.incomplete().name.trim()}" ก่อน`);
+        if (type === 'expense' && split.incomplete()) return toast(`ใส่ราคาของ "${split.incomplete().name.trim()}" ก่อน`), null;
         const items = type === 'expense' ? split.read() : [];
         // ไม่ได้พิมพ์ยอดบิล = ใช้ยอดรวมของทุกชิ้น
         let amount = parseAmount(f.amount.value);
         if (!(amount > 0) && items.length) amount = split.sum();
         if (!(amount > 0)) {
           toast('ใส่จำนวนเงินก่อน');
-          return f.amount.focus();
+          f.amount.focus();
+          return null;
         }
-        if (type === 'transfer' && f.walletId.value === f.toWalletId.value) return toast('เลือกกระเป๋าปลายทางที่ต่างกัน');
+        if (type === 'transfer' && f.walletId.value === f.toWalletId.value) return toast('เลือกกระเป๋าปลายทางที่ต่างกัน'), null;
         const categoryId = type === 'transfer' ? null : form.querySelector('[name=categoryId]:checked')?.value || F.guessCategory(f.payee.value, type);
-        const saved = saveTx({
+        return {
           ...tx,
           items: items.length ? items : undefined,
           type,
@@ -732,17 +1001,29 @@ export function editTransaction(tx, type = 'expense') {
           date: (type === 'transfer' ? f.date2.value : f.date.value) || today(),
           note: f.note.value.trim(),
           taxTag: type === 'expense' ? f.taxTag.value || null : null,
-        });
+        };
+      };
+      sheet.querySelector('[data-to-advance]')?.addEventListener('click', () => {
+        const from = read();
+        if (from) editAdvance(null, close, { from });
+      });
+      form.onsubmit = (e) => {
+        e.preventDefault();
+        const fields = read();
+        if (!fields) return;
+        const saved = saveTx(fields);
         F.rememberItems(saved);
         syncGoalTx(saved);
         close();
         toast(isPending ? 'ยืนยันแล้ว' : isNew ? 'บันทึกแล้ว' : 'แก้ไขแล้ว');
+        if (isNew || isPending) splitIncome(saved);
       };
       sheet.querySelector('[data-delete]')?.addEventListener('click', async () => {
-        const ask = goal ? `ลบรายการนี้? ยอดในเป้าออม "${goal.name}" จะเปลี่ยนตามด้วย` : isPending ? 'ลบสลิปนี้?' : 'ลบรายการนี้?';
+        const ask = goal ? `ลบรายการนี้? ยอดในเป้าออม "${goal.name}" จะเปลี่ยนตามด้วย` : splits ? `ลบรายรับนี้? ส่วนที่แบ่งไปกระเป๋าและเป้าออม ${splits} รายการจะถูกลบด้วย` : isPending ? 'ลบสลิปนี้?' : 'ลบรายการนี้?';
         if (!(await confirmBox(ask, { ok: 'ลบ', danger: true }))) return;
         store.batch(() => {
           removeGoalTx(tx);
+          if (splits) undoSplit(tx);
           store.remove('transactions', tx.id);
         });
         close();
@@ -753,7 +1034,32 @@ export function editTransaction(tx, type = 'expense') {
 
 // ---------- กระเป๋า ----------
 
+// จ่ายบัตร = โอนจากกระเป๋าเงินเข้าบัตร ไม่นับเป็นรายจ่ายซ้ำ
+function payCard(w) {
+  const c = F.cardInfo(w);
+  editTransaction(null, 'transfer', { toWalletId: w.id, amount: c.due || c.owed || '', note: `จ่ายบัตร ${w.name}` });
+}
+
+// เติมเงินกระเป๋าที่ใกล้หมด จากกระเป๋าที่มีเงินมากที่สุด
+function topUp(w) {
+  const from = F.cashWallets().filter((x) => x.id !== w.id).sort((a, b) => (F.walletBalance(b) ?? 0) - (F.walletBalance(a) ?? 0))[0];
+  editTransaction(null, 'transfer', { walletId: from?.id, toWalletId: w.id });
+}
+
+function cardSummary(w) {
+  const c = F.cardInfo(w);
+  const lines = [
+    w.limit > 0 && ['วงเงินเหลือ', `${money(c.available)} จาก ${money(w.limit)}`],
+    c.dueDate && (c.due ? [`ต้องจ่ายภายใน ${relDay(c.dueDate)}`, money(c.due)] : ['รอบที่ตัดแล้ว', 'ไม่มียอดต้องจ่าย ✓']),
+    w.cutDay && ['ตัดรอบ', `ทุกวันที่ ${w.cutDay}`],
+    w.dueDay && ['ครบกำหนดจ่าย', `ทุกวันที่ ${w.dueDay}`],
+  ].filter(Boolean);
+  return `${w.limit > 0 ? progress(c.owed / w.limit, c.owed > w.limit * 0.8 ? 'var(--warn)' : w.color) : ''}
+    ${lines.map(([a, b]) => `<div class="row-between small"><span class="muted">${a}</span><b>${b}</b></div>`).join('')}`;
+}
+
 function walletSheet(w) {
+  const credit = F.isCredit(w);
   const recent = store
     .all('transactions')
     .filter((t) => t.status !== 'pending' && (t.walletId === w.id || t.toWalletId === w.id))
@@ -765,14 +1071,15 @@ function walletSheet(w) {
     title: w.name,
     body: `<div class="form">
       <div class="wallet-hero" style="--c:${w.color}"><span class="wbadge">${esc(w.badge || '')}</span>
-        <div><span class="muted small">ยอดในกระเป๋า</span><b>${bal == null ? 'ยังไม่ได้ตั้งยอด' : money(bal)}</b>
+        <div><span class="muted small">${credit ? 'ยอดค้าง' : 'ยอดในกระเป๋า'}</span><b>${credit ? money(F.cardInfo(w).owed) : bal == null ? 'ยังไม่ได้ตั้งยอด' : money(bal)}</b>
           ${saved ? `<span class="muted small">กันไว้ออม ${money(saved)}${bal == null ? '' : ` · ใช้ได้ ${money(bal - saved)}`}</span>` : ''}</div></div>
+      ${credit ? cardSummary(w) : ''}
       <form class="field-inline" data-balance>
-        <label class="field grow"><span>ยอดจริงตอนนี้ (ดูจากแอปธนาคาร)</span><input name="balance" inputmode="decimal" placeholder="${bal ?? '0'}"></label>
+        <label class="field grow"><span>${credit ? 'ยอดค้างจริงตอนนี้ (ดูจากแอปบัตร)' : 'ยอดจริงตอนนี้ (ดูจากแอปธนาคาร)'}</span><input name="balance" inputmode="decimal" placeholder="${credit ? F.cardInfo(w).owed : bal ?? '0'}"></label>
         <button class="btn">อัปเดต</button>
       </form>
       <div class="btn-row">
-        <button type="button" class="btn" data-transfer>${icon('repeat', 18)} โอนเงิน</button>
+        <button type="button" class="btn" data-transfer>${icon('repeat', 18)} ${credit ? 'จ่ายบัตร' : 'โอนเงิน'}</button>
         <button type="button" class="btn" data-edit>${icon('edit', 18)} แก้ไข</button>
       </div>
       <h3 class="section-label">รายการล่าสุด</h3>
@@ -783,13 +1090,14 @@ function walletSheet(w) {
         e.preventDefault();
         const v = parseAmount(e.target.elements.balance.value);
         if (!Number.isFinite(v)) return toast('ใส่ยอดเป็นตัวเลข');
-        F.setWalletBalance(w, v);
+        F.setWalletBalance(w, credit ? -v : v);
         close();
-        toast(`ตั้งยอด ${w.name} = ${money(v)}`);
+        toast(`ตั้งยอด${credit ? 'ค้าง' : ''} ${w.name} = ${money(v)}`);
       };
       sheet.querySelector('[data-transfer]').onclick = () => {
         close();
-        editTransaction(null, 'transfer');
+        if (credit) payCard(w);
+        else editTransaction(null, 'transfer', { walletId: w.id });
       };
       sheet.querySelector('[data-edit]').onclick = () => {
         close();
@@ -810,7 +1118,7 @@ function walletsSheet() {
     body: `<form class="form" novalidate>
       <p class="muted small">ใส่ยอดจริงตอนนี้ของแต่ละกระเป๋า (ดูจากแอปธนาคาร) แอปจะบวกลบตามรายการที่บันทึกหลังจากนี้ แล้วใช้คำนวณ "เหลือใช้จริง"</p>
       ${F.wallets()
-        .map((w) => `<label class="field inline"><span><i class="dot" style="background:${w.color}"></i>${esc(w.name)}</span><input name="${w.id}" inputmode="decimal" placeholder="${F.walletBalance(w) ?? '0'}"></label>`)
+        .map((w) => `<label class="field inline"><span><i class="dot" style="background:${w.color}"></i>${esc(w.name)}${F.isCredit(w) ? ' (ยอดค้าง)' : ''}</span><input name="${w.id}" inputmode="decimal" placeholder="${F.isCredit(w) ? F.cardInfo(w).owed : F.walletBalance(w) ?? '0'}"></label>`)
         .join('')}
       <div class="sheet-actions"><button class="btn btn-primary grow">บันทึก</button></div>
     </form>`,
@@ -823,7 +1131,7 @@ function walletsSheet() {
             const raw = form.elements[w.id].value.trim();
             if (raw === '' && w.initialBalance != null) continue;
             const v = raw === '' ? 0 : parseAmount(raw);
-            if (Number.isFinite(v)) F.setWalletBalance(w, v);
+            if (Number.isFinite(v)) F.setWalletBalance(w, F.isCredit(w) ? -v : v);
           }
         });
         close();
@@ -836,16 +1144,31 @@ function walletsSheet() {
 function editWallet(w) {
   const isNew = !w;
   w ??= { name: '', badge: '', color: COLORS[F.wallets().length % COLORS.length], aliases: [], initialBalance: null };
+  const daySelect = (name, label) => `<label class="field"><span>${label}</span><select name="${name}"><option value="">ไม่ระบุ</option>${Array.from({ length: 31 }, (_, i) => `<option value="${i + 1}" ${i + 1 === w[name] ? 'selected' : ''}>วันที่ ${i + 1}</option>`).join('')}</select></label>`;
   openSheet({
     title: isNew ? 'เพิ่มกระเป๋า' : 'แก้ไขกระเป๋า',
     body: `<form class="form" novalidate>
+      ${
+        isNew
+          ? `<div class="seg">
+        <label><input type="radio" name="kind" value="cash" checked><span>กระเป๋าเงิน / บัญชี</span></label>
+        <label><input type="radio" name="kind" value="credit"><span>บัตรเครดิต</span></label>
+      </div>`
+          : ''
+      }
       <div class="field-row">
         <label class="field"><span>ชื่อ</span><input name="name" value="${esc(w.name)}" placeholder="เช่น SCB, เงินสด" maxlength="24" autofocus></label>
         <label class="field"><span>ตัวย่อ (2 ตัว)</span><input name="badge" value="${esc(w.badge || '')}" maxlength="3" placeholder="SC"></label>
       </div>
       <label class="field"><span>คำที่ใช้เรียก (คั่นด้วย ,)</span><input name="aliases" value="${esc((w.aliases || []).join(', '))}" placeholder="เช่น scb, ไทยพาณิชย์"></label>
       <p class="hint">ใช้จับคำตอนพิมพ์ เช่น "กาแฟ 65 scb" และตอนอ่านสลิป</p>
-      ${isNew ? `<label class="field"><span>ยอดตอนนี้ (ถ้ามี)</span><input name="balance" inputmode="decimal" placeholder="0"></label>` : ''}
+      <div class="form" data-credit>
+        <label class="field"><span>วงเงิน (บาท)</span><input name="limit" inputmode="decimal" value="${w.limit || ''}" placeholder="0"></label>
+        <div class="field-row">${daySelect('cutDay', 'วันตัดรอบ')}${daySelect('dueDay', 'วันครบกำหนดจ่าย')}</div>
+        <p class="hint">รูดบัตรนับเป็นรายจ่ายทันที ตอนจ่ายบัตรบันทึกเป็นการโอน จึงไม่นับซ้ำ</p>
+      </div>
+      ${isNew ? `<label class="field"><span data-bal-label></span><input name="balance" inputmode="decimal" placeholder="0"></label>` : ''}
+      <label class="field"><span data-low-label></span><input name="lowAt" inputmode="decimal" value="${w.lowAt || ''}" placeholder="ไม่เตือน"></label>
       <div class="field"><span>สี</span>${colorPicker(COLORS, w.color)}</div>
       <div class="sheet-actions">
         ${isNew ? '' : `<button type="button" class="btn btn-danger-ghost" data-archive>${icon('archive', 18)} เก็บ</button>`}
@@ -854,6 +1177,15 @@ function editWallet(w) {
     </form>`,
     onMount(sheet, close) {
       const form = sheet.querySelector('form');
+      const credit = () => (isNew ? form.elements.kind.value === 'credit' : F.isCredit(w));
+      const show = () => {
+        const c = credit();
+        sheet.querySelector('[data-credit]').hidden = !c;
+        sheet.querySelector('[data-low-label]').textContent = c ? 'เตือนเมื่อวงเงินเหลือต่ำกว่า (บาท)' : 'เตือนเมื่อเงินที่ใช้ได้เหลือต่ำกว่า (บาท)';
+        if (isNew) sheet.querySelector('[data-bal-label]').textContent = c ? 'ยอดค้างตอนนี้ (ถ้ามี)' : 'ยอดตอนนี้ (ถ้ามี)';
+      };
+      form.querySelectorAll('[name=kind]').forEach((r) => (r.onchange = show));
+      show();
       form.onsubmit = (e) => {
         e.preventDefault();
         const f = form.elements;
@@ -866,9 +1198,12 @@ function editWallet(w) {
           aliases: f.aliases.value.split(',').map((a) => a.trim().toLowerCase()).filter(Boolean),
           color: f.color.value,
           order: w.order ?? store.all('wallets').length,
+          lowAt: Math.max(0, parseAmount(f.lowAt.value) || 0) || null,
+          ...(credit() && { kind: 'credit', limit: Math.max(0, parseAmount(f.limit.value) || 0), cutDay: Number(f.cutDay.value) || null, dueDay: Number(f.dueDay.value) || null }),
         });
-        const bal = isNew && f.balance.value.trim() ? parseAmount(f.balance.value) : NaN;
-        if (Number.isFinite(bal)) F.setWalletBalance(saved, bal);
+        // บัตรที่ไม่ใส่ยอดค้างถือว่าเริ่มจากศูนย์ ส่วนกระเป๋าเงินเว้นไว้ได้
+        const bal = isNew && f.balance.value.trim() ? parseAmount(f.balance.value) : isNew && credit() ? 0 : NaN;
+        if (Number.isFinite(bal)) F.setWalletBalance(saved, credit() ? -bal : bal);
         close();
       };
       sheet.querySelector('[data-archive]')?.addEventListener('click', async () => {
@@ -889,6 +1224,7 @@ function moneyMenu(root) {
       <button data-m="scan">${icon('scan')} สแกนสลิป (เลือกหลายใบได้)</button>
       <button data-m="balances">${icon('money')} ใส่ยอดเงินในกระเป๋า</button>
       <button data-m="wallet">${icon('plus')} เพิ่มกระเป๋า</button>
+      <button data-m="rules">${icon('goal')} แบ่งรายรับอัตโนมัติ</button>
       <button data-m="promptpay">${icon('scan')} พร้อมเพย์ของฉัน (ใช้ทวงเงิน/หาร)</button>
       <button data-m="tax">${icon('flag')} สรุปลดหย่อนภาษี</button>
       <button data-m="csv">${icon('download')} ส่งออก CSV (เปิดใน Excel)</button>
@@ -901,6 +1237,7 @@ function moneyMenu(root) {
         if (m === 'scan') root.querySelector('[data-slips]').click();
         else if (m === 'balances') walletsSheet();
         else if (m === 'wallet') editWallet();
+        else if (m === 'rules') editSplitRules();
         else if (m === 'promptpay') promptPaySheet();
         else if (m === 'tax') taxSheet(new Date().getFullYear());
         else if (m === 'csv') exportCsv();
@@ -1226,7 +1563,7 @@ function editSplit() {
       <label class="field"><span>ค่าอะไร</span><input name="title" placeholder="เช่น หมูกระทะ" maxlength="40" autofocus></label>
       <label class="field amount-field"><span>ยอดรวมที่เราจ่ายไปก่อน</span><input name="total" inputmode="decimal" placeholder="0"></label>
       <label class="field"><span>หารกับใครบ้าง (คั่นด้วย , หรือขึ้นบรรทัดใหม่)</span><textarea name="people" rows="2" placeholder="ต้น, มายด์, เบส"></textarea></label>
-      <label class="toggle-row"><span>รวมเราด้วย<small>ปิดถ้าเราจ่ายแทนแต่ไม่ได้กิน/ใช้ด้วย</small></span><span class="switch"><input type="checkbox" name="me" checked><span></span></span></label>
+      <label class="toggle-row"><span>รวมเราด้วย<small>ปิดถ้าไม่ได้กิน/ใช้ด้วย · ยอดแต่ละคนไม่เท่ากันให้ใช้แท็บ "จ่ายแทน"</small></span><span class="switch"><input type="checkbox" name="me" checked><span></span></span></label>
       <div class="field"><span>หมวด (ส่วนของเรา)</span><div class="chips" data-cats>${categoryChips('expense', defaultSplitCategory())}</div></div>
       <div class="field-row">
         <label class="field"><span>จ่ายจาก</span>${walletSelect('walletId', F.defaultWalletId())}</label>
@@ -1316,7 +1653,7 @@ function splitSheet(s) {
         if (a === 'toggle') {
           store.batch(() => {
             let txId = p.txId;
-            if (!p.paid) txId = saveTx({ type: 'income', amount: p.amount, walletId: s.walletId, payee: p.name, note: `${p.name} คืนค่า${s.title}`, date: today(), excluded: true, splitId: s.id, categoryId: L.categories('income').at(-1)?.id }).id;
+            if (!p.paid) txId = saveTx({ type: 'income', amount: p.amount, walletId: F.refundWalletId(s), payee: p.name, note: `${p.name} คืนค่า${s.title}`, date: today(), excluded: true, splitId: s.id, categoryId: L.categories('income').at(-1)?.id }).id;
             else if (txId) store.remove('transactions', txId);
             store.patch('splits', s.id, { people: s.people.map((x) => (x.id === p.id ? { ...x, paid: !x.paid, txId: x.paid ? null : txId } : x)) });
           });
@@ -1377,7 +1714,7 @@ function editBill(r, suggestion) {
       </div>
       <label class="field"><span>ชื่อ</span><input name="name" value="${esc(r.name)}" placeholder="เช่น ค่าผ่อนรถ, Netflix" maxlength="60" autofocus></label>
       <div class="field-row">
-        <label class="field"><span>ยอด</span><input name="amount" inputmode="decimal" value="${r.amount}" placeholder="0"></label>
+        <label class="field"><span data-amount-label></span><input name="amount" inputmode="decimal" value="${(r.variable ? r.base : r.amount) || ''}" placeholder="0"></label>
         <label class="field"><span>ทุกวันที่</span>
           <select name="day">${Array.from({ length: 31 }, (_, i) => `<option ${i + 1 === r.day ? 'selected' : ''}>${i + 1}</option>`).join('')}</select>
         </label>
@@ -1389,7 +1726,10 @@ function editBill(r, suggestion) {
         <label class="field"><span>ผ่อนกี่งวด (ถ้ามี)</span><input name="installments" type="number" inputmode="numeric" min="1" value="${r.installments || ''}" placeholder="ไม่จำกัด"></label>
       </div>
       <label class="field"><span>เริ่มตั้งแต่</span><input name="startDate" type="date" value="${r.startDate}"></label>
-      <label class="toggle-row"><span>บันทึกให้อัตโนมัติเมื่อถึงวัน<small>เหมาะกับรายการที่ตัดบัตร/ตัดบัญชีเอง ถ้าปิด แอปจะเตือนให้กด "จ่ายแล้ว"</small></span>
+      <label class="toggle-row" data-variable><span>ยอดไม่เท่ากันทุกเดือน<small>เช่น ค่าเน็ตที่บางเดือนมีแพ็กเสริม ใส่ยอดหลักไว้ · Shopee PayLater ที่ไม่มียอดประจำ เว้นยอดหลักว่าง</small></span>
+        <span class="switch"><input type="checkbox" name="variable" ${r.variable ? 'checked' : ''}><span></span></span></label>
+      ${r.variable ? '<button type="button" class="btn" data-months>แก้ยอดรายเดือน / เพิ่มรายการ</button>' : ''}
+      <label class="toggle-row" data-auto><span>บันทึกให้อัตโนมัติเมื่อถึงวัน<small>เหมาะกับรายการที่ตัดบัตร/ตัดบัญชีเอง ถ้าปิด แอปจะเตือนให้กด "จ่ายแล้ว"</small></span>
         <span class="switch"><input type="checkbox" name="auto" ${r.auto !== false ? 'checked' : ''}><span></span></span></label>
       <div class="sheet-actions">
         ${isNew ? '' : `<button type="button" class="btn btn-danger-ghost" data-delete>${icon('trash', 18)} ลบ</button>`}
@@ -1401,32 +1741,54 @@ function editBill(r, suggestion) {
       const f = form.elements;
       bindCategoryAdd(sheet);
       form.querySelectorAll('[name=type]').forEach((x) => {
-        x.onchange = () => (sheet.querySelector('[data-cats]').innerHTML = categoryChips(x.value, ''));
+        x.onchange = () => {
+          sheet.querySelector('[data-cats]').innerHTML = categoryChips(x.value, '');
+          showVariable();
+        };
+      });
+      // ยอดไม่คงที่บันทึกให้เองไม่ได้ ต้องรอผู้ใช้ยืนยันยอดตอนจ่าย
+      const isVariable = () => f.type.value === 'expense' && f.variable.checked;
+      const showVariable = () => {
+        sheet.querySelector('[data-variable]').hidden = f.type.value !== 'expense';
+        sheet.querySelector('[data-auto]').hidden = isVariable();
+        sheet.querySelector('[data-amount-label]').textContent = isVariable() ? 'ยอดหลักทุกเดือน (ถ้ามี)' : 'ยอด';
+        f.amount.placeholder = isVariable() ? 'ไม่มี' : '0';
+      };
+      f.variable.onchange = showVariable;
+      showVariable();
+      sheet.querySelector('[data-months]')?.addEventListener('click', () => {
+        close();
+        billMonthsSheet(r);
       });
       form.onsubmit = (e) => {
         e.preventDefault();
         const name = f.name.value.trim();
         const amount = parseAmount(f.amount.value);
+        const variable = isVariable();
         if (!name) return f.name.focus();
-        if (!(amount > 0)) return toast('ใส่ยอดก่อน');
+        if (!(amount > 0) && !variable) return toast('ใส่ยอดก่อน');
         const type = f.type.value;
-        store.put('recurring', {
+        const saved = store.put('recurring', {
           ...r,
           name,
           type,
-          amount,
+          amount: amount > 0 ? amount : 0,
+          variable,
+          base: variable && amount > 0 ? amount : 0,
+          ...(variable && r.variable && { amounts: F.amountsForBase(store.get('recurring', r.id) || r, amount > 0 ? amount : 0) }),
           payee: f.payee.value.trim(),
           categoryId: form.querySelector('[name=categoryId]:checked')?.value || L.categories(type).at(-1)?.id,
           walletId: f.walletId.value,
           day: Number(f.day.value),
           installments: parseInt(f.installments.value, 10) || null,
           startDate: f.startDate.value || today(),
-          auto: f.auto.checked,
+          auto: !variable && f.auto.checked,
           createdAt: r.createdAt || Date.now(),
         });
         L.generateRecurring();
         close();
         toast('บันทึกแล้ว');
+        if (variable && !r.variable) billMonthsSheet(saved);
       };
       sheet.querySelector('[data-delete]')?.addEventListener('click', async () => {
         if (!(await confirmBox(`ลบบิล "${r.name}"? รายการที่จ่ายไปแล้วยังอยู่`, { ok: 'ลบ', danger: true }))) return;

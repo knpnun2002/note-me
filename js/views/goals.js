@@ -73,7 +73,7 @@ export function editGoal(g) {
         <label class="field"><span>เป้าหมาย (บาท)</span><input name="target" inputmode="decimal" value="${g.target}" placeholder="0"></label>
         <label class="field"><span>ออมแล้ว (บาท)</span><input name="saved" inputmode="decimal" value="${g.saved || ''}" placeholder="0"></label>
       </div>
-      <label class="field"><span>เก็บเงินไว้ที่กระเป๋า</span>${walletSelect('walletId', g.walletId, { allowNone: true, noneLabel: 'ยังไม่ระบุ' })}</label>
+      <label class="field"><span>เก็บเงินไว้ที่กระเป๋า</span>${walletSelect('walletId', g.walletId, { allowNone: true, noneLabel: 'ยังไม่ระบุ', cash: true })}</label>
       <label class="check-line" data-move hidden><input type="checkbox" name="move" checked><span data-move-label></span></label>
       <p class="hint">เงินที่ออมไว้จะไม่ถูกนับใน "เหลือใช้จริง"</p>
       <label class="field"><span>อยากถึงเป้าภายในเดือน (ถ้ามี)</span><input name="deadline" type="month" value="${g.deadline || ''}"></label>
@@ -137,10 +137,40 @@ export function editGoal(g) {
   });
 }
 
+// ออมเข้า/ถอนออก: keep = กระเป๋าที่เก็บเงินของเป้า, other = อีกฝั่ง ถ้าคนละกระเป๋าจะบันทึกการโอนให้
+// allocOf = id ของรายรับ (เมื่อมาจากการแบ่งรายรับ)
+export function moveGoalMoney(goalId, { amount, keep, other, date, out = false, allocOf }) {
+  const cur = store.get('goals', goalId);
+  if (!cur) return;
+  const signed = out ? -amount : amount;
+  const link = allocOf ? { allocOf } : {};
+  store.batch(() => {
+    let txId = null;
+    if (keep && other && keep !== other) {
+      txId = uid();
+      transferTx({
+        id: txId,
+        amount,
+        walletId: out ? keep : other,
+        toWalletId: out ? other : keep,
+        date,
+        note: out ? `ถอนจากเป้า ${cur.name}` : `ออมเข้า ${cur.name}`,
+        goalId,
+        ...link,
+      });
+    }
+    store.patch('goals', goalId, {
+      walletId: keep,
+      saved: Math.max(0, round2((cur.saved || 0) + signed)),
+      history: [...(cur.history || []), { id: uid(), date, amount: signed, fromWalletId: other, txId, ...link }],
+    });
+  });
+}
+
 export function addToGoal(g) {
   if (!g) return;
   const hold = F.wallet(g.walletId) && !F.wallet(g.walletId).archived ? g.walletId : '';
-  const first = hold || F.defaultWalletId();
+  const first = hold || F.defaultWalletId({ cash: true });
   openSheet({
     title: `ออม: ${g.name}`,
     body: `<form class="form" novalidate>
@@ -149,9 +179,9 @@ export function addToGoal(g) {
         <label><input type="radio" name="mode" value="out"><span>ถอนออก</span></label>
       </div>
       <label class="field amount-field"><span>จำนวนเงิน (บาท)</span><input name="amount" inputmode="decimal" placeholder="0" autofocus autocomplete="off"></label>
-      ${hold ? '' : `<label class="field"><span>เก็บเงินออมไว้ที่กระเป๋า</span>${walletSelect('holdId', first)}</label>`}
+      ${hold ? '' : `<label class="field"><span>เก็บเงินออมไว้ที่กระเป๋า</span>${walletSelect('holdId', first, { cash: true })}</label>`}
       <div class="field-row">
-        <label class="field"><span data-other-label>เอาเงินจาก</span>${walletSelect('otherId', first)}</label>
+        <label class="field"><span data-other-label>เอาเงินจาก</span>${walletSelect('otherId', first, { cash: true })}</label>
         <label class="field"><span>วันที่</span><input name="date" type="date" value="${today()}"></label>
       </div>
       <p class="hint" data-hint></p>
@@ -202,27 +232,7 @@ export function addToGoal(g) {
         const keep = holdId();
         const other = f.otherId.value;
         const date = f.date.value || today();
-        const signed = out ? -amount : amount;
-        store.batch(() => {
-          let txId = null;
-          if (keep && other && keep !== other) {
-            txId = uid();
-            transferTx({
-              id: txId,
-              amount,
-              walletId: out ? keep : other,
-              toWalletId: out ? other : keep,
-              date,
-              note: out ? `ถอนจากเป้า ${cur.name}` : `ออมเข้า ${cur.name}`,
-              goalId: cur.id,
-            });
-          }
-          store.patch('goals', cur.id, {
-            walletId: keep,
-            saved: Math.max(0, round2((cur.saved || 0) + signed)),
-            history: [...(cur.history || []), { id: uid(), date, amount: signed, fromWalletId: other, txId }],
-          });
-        });
+        moveGoalMoney(cur.id, { amount, keep, other, date, out });
         close();
         toast(out ? `ถอน ${money(amount)} แล้ว` : `ออมเพิ่ม ${money(amount)} แล้ว`);
       };
