@@ -3,6 +3,7 @@ import * as L from '../logic.js';
 import * as sync from '../sync.js';
 import { APP_VERSION } from '../config.js';
 import { esc, fmtDateTime } from '../utils.js';
+import { isAuto, setAuto, isHidden, setHidden } from '../privacy.js';
 import { icon, openSheet, confirmBox, toast, emptyState } from '../ui.js';
 import { calendarItems, downloadCalendar, isIOS } from '../reminders.js';
 
@@ -47,6 +48,15 @@ export function render(root) {
                <p class="small muted">แอปเข้าถึงได้เฉพาะไฟล์ที่แอปสร้างเองในโฟลเดอร์ "Note Me" เท่านั้น</p>
                <button class="btn btn-primary" data-act="connect">เชื่อมต่อด้วย Google</button>`
       }
+    </div>
+
+    <h3 class="section-label">ความเป็นส่วนตัว</h3>
+    <div class="card pad stack">
+      <label class="toggle-row"><span>ซ่อนยอดเงินตอนนี้<small>แสดงเป็น ฿•••• ทุกหน้า หรือแตะรูปตาที่หน้าหลักและหน้าการเงิน</small></span>
+        <span class="switch"><input type="checkbox" data-hide ${isHidden() ? 'checked' : ''}><span></span></span></label>
+      <label class="toggle-row"><span>ซ่อนให้เองทุกครั้ง<small>เมื่อเปิดแอปใหม่ หรือสลับออกไปแอปอื่นแล้วกลับมา</small></span>
+        <span class="switch"><input type="checkbox" data-autohide ${isAuto() ? 'checked' : ''}><span></span></span></label>
+      <p class="hint">ตั้งแยกแต่ละเครื่อง · เป็นการบังสายตาเท่านั้น ใครถือเครื่องที่ปลดล็อกอยู่ก็กดดูได้</p>
     </div>
 
     <h3 class="section-label">สำรองข้อมูล</h3>
@@ -113,6 +123,9 @@ export function render(root) {
       store.setSettings({ [el.dataset.set]: v });
     };
   });
+
+  root.querySelector('[data-hide]').onchange = (e) => setHidden(e.target.checked);
+  root.querySelector('[data-autohide]').onchange = (e) => setAuto(e.target.checked);
 
   const fileInput = root.querySelector('[data-file]');
   fileInput.onchange = async () => {

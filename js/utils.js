@@ -1,3 +1,5 @@
+import { isHidden } from './privacy.js';
+
 // วันที่เก็บเป็นสตริง 'YYYY-MM-DD' ตามเวลาท้องถิ่น และเดือนเป็น 'YYYY-MM'
 
 export const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -84,12 +86,15 @@ export function fmtDateTime(ms) {
 
 const moneyInt = new Intl.NumberFormat('th-TH', { maximumFractionDigits: 0 });
 const moneyDec = new Intl.NumberFormat('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-// แสดงทศนิยม 2 ตำแหน่งเฉพาะเมื่อมีเศษสตางค์
-export function money(n) {
+// ยอดจริงเสมอ ใช้กับข้อความที่ส่งให้คนอื่น แสดงทศนิยม 2 ตำแหน่งเฉพาะเมื่อมีเศษสตางค์
+export function moneyPlain(n) {
   const v = Math.round((n || 0) * 100) / 100;
   const s = `฿${(Number.isInteger(v) ? moneyInt : moneyDec).format(Math.abs(v))}`;
   return v < 0 ? `−${s}` : s;
 }
+
+// ยอดที่แสดงบนจอ ถูกบังเมื่อเปิดซ่อนยอดเงิน
+export const money = (n) => (isHidden() ? '฿••••' : moneyPlain(n));
 
 export function parseAmount(s) {
   const n = parseFloat(String(s).replace(/[,\s฿]/g, ''));

@@ -1,0 +1,215 @@
+// คลังความรู้: แปลงสรุปจาก Claude / Gemini เป็นโน้ต, ทบทวนตามรอบ และติ๊กกิจวัตรให้เอง
+//
+// subject:   { name, icon, color, style, needsCheck, aliases: [], claude, gemini (ลิงก์ห้องเรียน), areaId? }
+// knowledge: { title, subjectId, body, cards: [{ q, a }], source: 'claude'|'gemini'|'self',
+//              checked, date, createdAt, step (ผ่านมาแล้วกี่รอบ), due (วันทบทวนถัดไป, '' = จบแล้ว) }
+// session:   { kind: 'study'|'focus', date, minutes, subjectId?, taskId?, title, at }
+
+import * as store from './store.js';
+import * as L from './logic.js';
+import { today, addDays } from './utils.js';
+
+export const STEPS = [1, 3, 7, 14];
+export const SOURCES = { claude: 'Claude', gemini: 'Gemini', self: 'จดเอง' };
+
+export const subjects = () => store.all('subjects').sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+export const GENERAL = { id: '', name: 'ทั่วไป', icon: '💡', color: '#64748b' };
+export const subjectOf = (id) => (id && store.get('subjects', id)) || GENERAL;
+export const notes = () => store.all('knowledge').sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+
+// ---------- คำสั่งสำเร็จรูปสำหรับวางใน Claude Project / Gemini Gem ----------
+
+const EXTRA = {
+  marketing: ['ตัวอย่างจริง', 'เอาไปใช้กับงาน'],
+  language: ['คำแปล', 'ตัวอย่าง', 'จุดที่มักใช้ผิด'],
+  stock: ['ตัวอย่าง', 'ข้อมูล ณ วันที่', 'แหล่งอ้างอิง'],
+  tax: ['ตัวเลขสำคัญ', 'ปีภาษี', 'แหล่งอ้างอิง'],
+  general: ['ตัวอย่าง'],
+};
+
+export function promptFor(s) {
+  const extra = EXTRA[s.style] || EXTRA.general;
+  return [
+    `เมื่อฉันพิมพ์ว่า "สรุปลง Note Me" ให้สรุปสิ่งที่เราเพิ่งคุยกันเรื่อง${s.name} ตามรูปแบบด้านล่างเท่านั้น`,
+    '- ใส่ทั้งหมดในกล่องโค้ดเดียว เพื่อให้ฉันคัดลอกได้ในครั้งเดียว',
+    '- ถ้ามีหลายหัวข้อ ให้ขึ้นต้น [NOTE ME] ใหม่ทุกหัวข้อ',
+    '- สรุปสั้น เข้าใจง่าย เป็นภาษาไทย มีคำถามทบทวน 1–3 ข้อต่อหัวข้อ เขียนคำถามคู่กับคำตอบทีละข้อ',
+    s.needsCheck ? '- ข้อไหนไม่แน่ใจหรืออาจเปลี่ยนตามเวลา ให้เขียนบอกตรงๆ ห้ามเดาตัวเลขหรือแหล่งอ้างอิง' : '',
+    '',
+    '[NOTE ME]',
+    'หัวข้อ: ',
+    `หมวด: ${s.name}`,
+    'สรุป: ',
+    ...extra.map((x) => `${x}: `),
+    'คำถามทบทวน: ',
+    'คำตอบ: ',
+  ]
+    .filter((line, i) => line || i === 5)
+    .join('\n');
+}
+
+// ---------- แยกข้อความที่วาง ----------
+
+const LABELS = [
+  ['title', ['หัวข้อ', 'ชื่อเรื่อง', 'title', 'topic']],
+  ['subject', ['หมวด', 'วิชา', 'category', 'subject']],
+  ['body', ['สรุป', 'เนื้อหา', 'summary']],
+  ['q', ['คำถามทบทวน', 'คำถาม', 'ถาม', 'question', 'q']],
+  ['a', ['คำตอบ', 'เฉลย', 'ตอบ', 'answer', 'a']],
+  // หัวข้อย่อยที่เก็บต่อท้ายเนื้อหาพร้อมชื่อ
+  ['extra', [...new Set(Object.values(EXTRA).flat()), 'ตัวอย่างการใช้', 'ข้อควรระวัง', 'อ้างอิง', 'แหล่งที่มา', 'หมายเหตุ']],
+];
+const LABEL_OF = new Map(LABELS.flatMap(([key, names]) => names.map((n) => [n.toLowerCase(), key])));
+const NAMES = [...LABEL_OF.keys()].sort((a, b) => b.length - a.length).map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+const LABEL_RE = new RegExp(`^(${NAMES.join('|')})\\s*(?:ที่|ข้อ)?\\s*[\\d๐-๙]*\\s*[:：]\\s*(.*)$`, 'i');
+
+// ตัดเครื่องหมาย markdown รอบชื่อช่อง เช่น "- **หัวข้อ:** xxx"
+const cleanLine = (line) => line.replace(/^[\s>#*\-•]+(?=\S)/, '').replace(/\*\*|__/g, '').trim();
+
+function parseBlock(text) {
+  const out = { title: '', subject: '', body: [], cards: [] };
+  let cur = null;
+  let found = 0;
+  for (const raw of text.split('\n')) {
+    const m = cleanLine(raw).match(LABEL_RE);
+    if (m) {
+      found++;
+      const key = LABEL_OF.get(m[1].toLowerCase());
+      const value = m[2].trim();
+      cur = key;
+      if (key === 'title' || key === 'subject') out[key] = value;
+      else if (key === 'body') value && out.body.push(value);
+      else if (key === 'extra') {
+        if (value) out.body.push(`${m[1]}: ${value}`);
+        else out.body.push(`${m[1]}:`);
+        cur = 'body';
+      } else if (key === 'q') out.cards.push({ q: value, a: '' });
+      else if (key === 'a') {
+        if (!out.cards.length) out.cards.push({ q: '', a: '' });
+        // คำตอบมาเรียงกันหลังคำถามหลายข้อ: ใส่ให้ข้อแรกที่ยังไม่มีคำตอบ
+        const card = out.cards.find((c) => !c.a) || out.cards[out.cards.length - 1];
+        card.a = value;
+        out.last = card;
+      }
+      continue;
+    }
+    const line = raw.replace(/\*\*|__/g, '').trimEnd();
+    if (!line.trim()) {
+      if (cur === 'body' && out.body.length) out.body.push('');
+      continue;
+    }
+    if (cur === 'title' || cur === 'subject') out[cur] = out[cur] ? `${out[cur]} ${line.trim()}` : line.trim();
+    else if (cur === 'q') {
+      const c = out.cards[out.cards.length - 1];
+      c.q = [c.q, line.trim()].filter(Boolean).join('\n');
+    } else if (cur === 'a') out.last.a = [out.last.a, line.trim()].filter(Boolean).join('\n');
+    else out.body.push(line);
+  }
+  const body = out.body.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  const cards = out.cards.map((c) => ({ q: c.q.trim(), a: c.a.trim() })).filter((c) => c.q && c.a);
+  // คำถามที่ไม่มีคำตอบ (หรือกลับกัน) ไม่ทิ้ง เก็บไว้ในเนื้อหาแทน
+  const loose = out.cards.filter((c) => !(c.q.trim() && c.a.trim()) && (c.q + c.a).trim()).map((c) => `คำถามที่ยังไม่ครบ: ${c.q || c.a}`);
+  return { title: out.title, subject: out.subject, body: [body, ...loose].filter(Boolean).join('\n'), cards, found };
+}
+
+export function matchSubject(name) {
+  const n = String(name || '').toLowerCase().trim();
+  if (!n) return '';
+  const names = (s) => [s.name, ...(s.aliases || [])].map((x) => x.toLowerCase());
+  const list = subjects();
+  return (list.find((s) => names(s).includes(n)) || list.find((s) => names(s).some((x) => x.length > 1 && (n.includes(x) || x.includes(n)))))?.id || '';
+}
+
+// คืนรายการโน้ตที่แยกได้ structured = false คืออ่านหัวข้อไม่ออก เก็บข้อความทั้งก้อนไว้ให้แก้เอง
+export function parseNotes(input, fallbackSubject = '') {
+  const text = String(input || '').replace(/\r/g, '').replace(/^\s*```.*$/gm, '').trim();
+  if (!text) return [];
+  const marker = /^[\s>#*\-]*\[?\s*NOTE\s*ME\s*\]?[\s*]*$/gim;
+  // ข้อความก่อน [NOTE ME] อันแรกเป็นคำเกริ่นของ AI ไม่ต้องเก็บ
+  const pieces = marker.test(text) ? text.split(marker).slice(1) : [text];
+  const out = [];
+  for (const piece of pieces) {
+    if (!piece.trim()) continue;
+    const p = parseBlock(piece);
+    const structured = p.found > 0 && !!p.title;
+    if (structured) out.push({ title: p.title, subjectId: matchSubject(p.subject) || fallbackSubject, body: p.body, cards: p.cards, structured });
+    else {
+      const first = cleanLine(piece.trim().split('\n')[0]).slice(0, 80);
+      out.push({ title: first, subjectId: matchSubject(p.subject) || fallbackSubject, body: piece.trim(), cards: p.cards, structured });
+    }
+  }
+  return out;
+}
+
+export const sameNote = (n) => notes().find((x) => x.title === n.title && (x.body || '') === n.body && (x.subjectId || '') === (n.subjectId || ''));
+
+export function addNote(n) {
+  const date = today();
+  return store.put('knowledge', {
+    ...n,
+    checked: !subjectOf(n.subjectId).needsCheck,
+    date,
+    step: 0,
+    due: addDays(date, STEPS[0]),
+    createdAt: n.createdAt || Date.now(),
+  });
+}
+
+// ---------- ทบทวน ----------
+
+export const dueNotes = () => notes().filter((n) => n.due && n.due <= today()).sort((a, b) => a.due.localeCompare(b.due));
+// ไม่มีคำถาม: ใช้หัวข้อเป็นคำถาม เนื้อหาเป็นคำตอบ
+export const cardsOf = (n) => (n.cards?.length ? n.cards : [{ q: n.title, a: n.body || '(ยังไม่มีเนื้อหา)' }]);
+
+// จำได้ = ไปรอบถัดไป, จำไม่ได้ = เริ่มนับใหม่พรุ่งนี้
+export function reviewed(id, ok) {
+  const n = store.get('knowledge', id);
+  if (!n) return;
+  const step = ok ? (n.step || 0) + 1 : 0;
+  store.patch('knowledge', id, { step, due: step >= STEPS.length ? '' : addDays(today(), STEPS[step]), lastReview: today() });
+}
+
+// ---------- กิจวัตรที่ติ๊กเอง ----------
+
+export const AUTO = {
+  study: 'บันทึกการเรียนหรือความรู้ใหม่',
+  review: 'ทบทวนความรู้ครบของวันนั้น',
+  quiz: 'ทำควิซสินค้าจบ',
+  focus: 'จับเวลาโฟกัสจบ',
+};
+
+// คืนชื่อกิจวัตรที่เพิ่งติ๊กให้
+export function autoTick(kind, date = today()) {
+  const ticked = [];
+  for (const h of L.activeHabits()) {
+    if (h.auto !== kind || !L.isActiveOn(h, date) || L.isDone(h, date)) continue;
+    L.setLog(h, date, h.type === 'count' ? L.logValue(h, date) + 1 : 1);
+    if (L.isDone(h, date)) ticked.push(h.name);
+  }
+  return ticked;
+}
+
+// ---------- เวลาเรียน / โฟกัส ----------
+
+export function addSession(fields) {
+  const at = Date.now();
+  return store.put('sessions', { date: today(), minutes: 0, at, ...fields });
+}
+
+export function sessionsBetween(from, to, kind) {
+  return store.all('sessions').filter((s) => s.date >= from && s.date <= to && (!kind || s.kind === kind));
+}
+
+export const minutesOf = (list) => list.reduce((n, s) => n + (s.minutes || 0), 0);
+
+export function fmtMinutes(m) {
+  if (m < 60) return `${m} นาที`;
+  const h = Math.floor(m / 60);
+  return `${h} ชม.${m % 60 ? ` ${m % 60} นาที` : ''}`;
+}
+
+export function subjectStats(id) {
+  const list = store.all('sessions').filter((s) => s.kind === 'study' && (s.subjectId || '') === id);
+  const last = list.map((s) => s.date).sort().pop() || '';
+  return { times: list.length, minutes: minutesOf(list), last, notes: notes().filter((n) => (n.subjectId || '') === id).length };
+}

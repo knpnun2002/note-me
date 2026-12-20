@@ -6,6 +6,9 @@ import * as T from '../tasks.js';
 import { parseQuickAdd } from '../quickadd.js';
 import { esc, uid, today, addDays, weekStart, weekday, parseKey, toKey, fmtDate, TH_DAYS, TH_DAYS_SHORT, TH_MONTHS_SHORT, COLORS } from '../utils.js';
 import { icon, openSheet, confirmBox, toast, progress, emptyState, ring, colorPicker, startSwipe } from '../ui.js';
+import * as Life from '../life.js';
+import { areaSelect, pickLife } from './life.js';
+import { openFocus } from './focus.js';
 
 let tab = 'today';
 let openProjectId = null;
@@ -813,7 +816,9 @@ export function openTask(t) {
               <b>${T.PRIORITIES[p].name} · ${T.PRIORITIES[p].label}</b></button>
             <button class="td-prop" data-a="project">${icon('hash')}<span>อยู่ใน</span><b>${esc(where())}</b></button>
             <button class="td-prop" data-a="labels">${icon('tag')}<span>ป้าย</span><b>${(t.labels || []).map((l) => `@${esc(l)}`).join(' ') || 'ไม่มี'}</b></button>
+            ${t.parentId ? '' : `<button class="td-prop" data-a="life">${icon('life')}<span>เพื่ออะไร</span><b>${esc(store.get('lifeGoals', t.lifeGoalId)?.title || Life.area(Life.taskArea(t))?.name || 'ไม่ระบุ')}</b></button>`}
           </div>
+          ${t.done || t.parentId ? '' : `<button class="btn btn-sm td-focus" data-a="focus">${icon('timer', 16)} จับเวลาทำงานนี้</button>`}
           ${
             t.parentId
               ? ''
@@ -892,6 +897,11 @@ export function openTask(t) {
             });
             draw();
           });
+        if (a === 'life') return pickLife(t, (v) => (store.patch('tasks', t.id, v), draw()));
+        if (a === 'focus') {
+          close();
+          return openFocus(t.id);
+        }
         if (a === 'labels') return pickLabels(t.labels || [], (labels) => (store.patch('tasks', t.id, { labels }), draw()));
         if (a === 'delete') {
           const n = T.subtasks(t.id).length;
@@ -919,6 +929,7 @@ function editProject(p) {
       <div class="field"><span>ไอคอน</span>
         <div class="emoji-pick inline">${PROJECT_ICONS.map((e) => `<label><input type="radio" name="icon" value="${e}" ${e === p.icon ? 'checked' : ''}><span>${e}</span></label>`).join('')}</div>
       </div>
+      <label class="field"><span>อยู่ด้านไหนของชีวิต</span>${areaSelect('areaId', p.id ? Life.projectArea(p.id) : '')}</label>
       <div class="field"><span>สี</span>${colorPicker(COLORS, p.color)}</div>
       <div class="sheet-actions">
         ${isNew ? '' : `<button type="button" class="btn btn-danger-ghost" data-delete>${icon('trash', 18)} ลบ</button>`}
@@ -938,7 +949,7 @@ function editProject(p) {
           openProjectId = id;
           openLabel = null;
         }
-        store.put('projects', { ...p, id, name, icon: form.elements.icon.value || '📁', color: form.elements.color.value, order: p.order ?? T.projects().length });
+        store.put('projects', { ...p, id, name, icon: form.elements.icon.value || '📁', color: form.elements.color.value, areaId: form.elements.areaId.value, order: p.order ?? T.projects().length });
         close();
       };
       sheet.querySelector('[data-delete]')?.addEventListener('click', async () => {

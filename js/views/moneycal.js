@@ -2,11 +2,13 @@
 
 import * as F from '../finance.js';
 import { esc, today, pad, weekday, daysInMonth, relDay, money, TH_DAYS_SHORT } from '../utils.js';
+import { isHidden } from '../privacy.js';
 import { icon, emptyState } from '../ui.js';
 import { advanceRow } from './advance.js';
 
 // ตัวเลขในช่องต้องสั้น: 12,345 แสดงเป็น 12.3k
 const short = (n) => {
+  if (isHidden()) return '•••';
   const v = Math.round(n);
   if (v < 10000) return v.toLocaleString('en-US');
   return v < 999500 ? `${(v / 1000).toFixed(v < 99950 ? 1 : 0).replace(/\.0$/, '')}k` : `${(v / 1e6).toFixed(1).replace(/\.0$/, '')}M`;

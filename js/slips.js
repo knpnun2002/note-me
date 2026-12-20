@@ -40,7 +40,7 @@ async function loadImage(file) {
   }
 }
 
-async function resize(file, max, type = 'image/jpeg', quality = 0.7) {
+export async function resize(file, max, type = 'image/jpeg', quality = 0.7) {
   const img = await loadImage(file);
   const scale = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
   const canvas = document.createElement('canvas');
@@ -252,6 +252,14 @@ export async function uploadPending() {
       if (t.slipHash && !t.slipFileId) {
         const blob = await store.kvGet(imageKey(t.id));
         if (blob) store.patch('transactions', t.id, { slipFileId: await sync.uploadBlob(blob, `slip-${t.date}-${t.id}.jpg`, 'slips', t.date.slice(0, 7)) }, { silent: true });
+      }
+    }
+    for (const p of store.all('products')) {
+      const blob = p.imageId && !p.imageFileId ? await store.kvGet(imageKey(p.imageId)) : null;
+      if (blob) {
+        const fileId = await sync.uploadBlob(blob, `product-${p.imageId}.jpg`, 'products');
+        // ระหว่างอัปโหลดอาจเปลี่ยนรูปไปแล้ว
+        if (store.get('products', p.id)?.imageId === p.imageId) store.patch('products', p.id, { imageFileId: fileId }, { silent: true });
       }
     }
     for (const l of store.all('loans')) {

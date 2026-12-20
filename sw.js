@@ -2,7 +2,7 @@
 // เปิดจากแคชก่อนให้เร็ว แล้วโหลดเวอร์ชันใหม่เก็บไว้ใช้ครั้งถัดไป
 // แก้ CACHE ทุกครั้งที่อัปเดตแอปขึ้นเว็บ
 
-const CACHE = 'noteme-v20';
+const CACHE = 'noteme-v22';
 const SHELL = [
   './',
   'index.html',
@@ -11,6 +11,7 @@ const SHELL = [
   'js/app.js',
   'js/config.js',
   'js/utils.js',
+  'js/privacy.js',
   'js/store.js',
   'js/logic.js',
   'js/sync.js',
@@ -22,6 +23,10 @@ const SHELL = [
   'js/promptpay.js',
   'js/slips.js',
   'js/reminders.js',
+  'js/learn.js',
+  'js/timer.js',
+  'js/work.js',
+  'js/life.js',
   'js/views/dashboard.js',
   'js/views/habits.js',
   'js/views/plan.js',
@@ -36,6 +41,12 @@ const SHELL = [
   'js/views/moneycal.js',
   'js/views/advance.js',
   'js/views/settings.js',
+  'js/views/learn.js',
+  'js/views/focus.js',
+  'js/views/work.js',
+  'js/views/life.js',
+  'js/views/summary.js',
+  'js/views/more.js',
   'icons/icon-192.png',
   'icons/apple-touch-icon.png',
 ];

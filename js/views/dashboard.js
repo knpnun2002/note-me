@@ -2,8 +2,14 @@ import * as store from '../store.js';
 import * as L from '../logic.js';
 import * as sync from '../sync.js';
 import { esc, today, fmtDateLong, monthOf, money } from '../utils.js';
-import { icon, emptyState, secTitle, ringIcon, progress, openSheet, toast } from '../ui.js';
-import { habitRow, habitAction } from './habits.js';
+import { icon, eyeButton, emptyState, secTitle, ringIcon, progress, openSheet, toast } from '../ui.js';
+import { habitRow, habitAction, saveNote, MOODS } from './habits.js';
+import * as K from '../learn.js';
+import * as Life from '../life.js';
+import * as timer from '../timer.js';
+import { areaStrip, lifeAction, goalCard as lifeGoalCard } from './life.js';
+import { learnAction } from './learn.js';
+import { openFocus, finishTimer } from './focus.js';
 import * as T from '../tasks.js';
 import * as F from '../finance.js';
 import { taskRow, taskAction, openQuickAdd } from './plan.js';
@@ -118,7 +124,13 @@ export function render(root) {
   const goalTarget = openGoals.reduce((n, g) => n + g.target, 0);
   const goalRatio = goalTarget ? openGoals.reduce((n, g) => n + (g.saved || 0), 0) / goalTarget : 0;
   const top = openGoals[0];
-  const hasData = store.all('habits').length + store.all('transactions').length + store.all('tasks').length > 0;
+  const hasData = store.all('habits').filter((h) => h.id !== 'h_study').length + store.all('transactions').length + store.all('tasks').length > 0;
+
+  const mood = store.get('notes', t)?.mood || 0;
+  const due = K.dueNotes().length;
+  const studied = K.sessionsBetween(t, t, 'study');
+  const running = timer.current();
+  const lifeGoals = Life.lifeGoals().filter((g) => !g.done).slice(0, 2);
 
   let notice = '';
   if (sync.status.state === 'needAuth') {
@@ -139,6 +151,7 @@ export function render(root) {
         <h1>${greeting()}</h1>
         ${top ? `<p>${esc(top.name)} เก็บได้ ${Math.round(L.goalInfo(top).pct * 100)}% แล้ว</p>` : ''}
       </div>
+      ${eyeButton('banner-btn banner-eye', 18)}
       <button class="banner-btn" data-act="banner" aria-label="เปลี่ยนรูปแบนเนอร์">${icon('camera', 18)}</button>
     </header>
 
@@ -149,8 +162,23 @@ export function render(root) {
       ${tile('#/money', goalRatio, '#8b5cf6', 'goal', 'เป้าออม', openGoals.length ? `${Math.round(goalRatio * 100)}%` : '—', 'data-goals')}
     </div>
 
+    <div class="card mood-card"><span>${mood ? 'อารมณ์วันนี้' : 'วันนี้รู้สึกยังไง'}</span><div role="group" aria-label="อารมณ์วันนี้">
+      ${MOODS.map((m, i) => `<button class="mood ${mood === i + 1 ? 'sel' : ''}" data-act="mood" data-mood="${i + 1}" aria-pressed="${mood === i + 1}">${m}</button>`).join('')}</div></div>
+
+    ${secTitle('life', 'ชีวิต 6 ด้าน', '<a class="link" href="#/life">ดูทั้งหมด</a>')}
+    ${areaStrip()}
+
     <div class="home-grid">
       <div>
+        <section>
+          ${secTitle('book', 'เรียนรู้', `<a class="link" href="#/learn">${studied.length ? 'เรียนแล้ววันนี้ ✓' : 'ดูทั้งหมด'}</a>`)}
+          ${due ? `<button class="card pad review-card has-due" data-act="review"><span class="emoji-tile">🧠</span><span class="row-text"><b>ถึงเวลาทบทวน ${due} เรื่อง</b></span>${icon('right')}</button>` : ''}
+          <div class="home-actions">
+            <button class="btn" data-act="study-pick">${icon('book', 18)} ${running?.kind === 'study' ? 'เรียนจบ' : 'เริ่มเรียน'}</button>
+            <button class="btn" data-act="paste">${icon('paste', 18)} วางสรุป</button>
+            <button class="btn" data-act="focus">${icon('timer', 18)} ${running?.kind === 'focus' ? 'จบโฟกัส' : 'โฟกัส'}</button>
+          </div>
+        </section>
         <section>
           ${secTitle('habits', 'กิจวัตรวันนี้', `<a class="link" href="#/habits">${hp.allDone ? 'ทำครบแล้ว 🎉' : 'ดูทั้งหมด'}</a>`)}
           <div class="card">
@@ -183,6 +211,8 @@ export function render(root) {
           ${recent.length ? `<div class="list card">${recent.map(txRow).join('')}</div>` : ''}
         </section>
 
+        ${lifeGoals.length ? `<section>${secTitle('goal', 'เป้าหมายชีวิต', '<a class="link" href="#/life">ดูทั้งหมด</a>')}${lifeGoals.map(lifeGoalCard).join('')}</section>` : ''}
+
         ${openGoals.length ? `<section>${secTitle('goal', 'เป้าออม', '<a class="link" href="#/money" data-goals>ดูทั้งหมด</a>')}${openGoals.slice(0, 2).map(goalCard).join('')}</section>` : ''}
       </div>
     </div>
@@ -197,7 +227,12 @@ export function render(root) {
     const id = el.closest('[data-id]')?.dataset.id;
     if (el.closest('.habit-row') && habitAction(el.dataset.act, store.get('habits', id), t)) return;
     if (el.closest('.task-item') && taskAction(el.dataset.act, store.get('tasks', id))) return;
+    if (learnAction(el.dataset.act, el.dataset.id) || lifeAction(el.dataset.act, el.dataset.id)) return;
     switch (el.dataset.act) {
+      case 'mood':
+        return saveNote(t, { mood: mood === Number(el.dataset.mood) ? 0 : Number(el.dataset.mood) });
+      case 'focus':
+        return timer.current()?.kind === 'focus' ? finishTimer() : openFocus();
       case 'banner':
         return bannerSheet(root);
       case 'quick-task':

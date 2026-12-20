@@ -5,8 +5,8 @@ import * as L from '../logic.js';
 import * as F from '../finance.js';
 import * as slips from '../slips.js';
 import * as pp from '../promptpay.js';
-import { esc, uid, today, monthOf, addMonths, fmtMonth, fmtDate, relDay, money, parseAmount, dayDiff, COLORS } from '../utils.js';
-import { icon, openSheet, confirmBox, toast, progress, colorPicker, emptyState, startSwipe, shareOrCopy, secTitle } from '../ui.js';
+import { esc, uid, today, monthOf, addMonths, fmtMonth, fmtDate, relDay, money, moneyPlain, parseAmount, dayDiff, COLORS } from '../utils.js';
+import { icon, openSheet, confirmBox, toast, progress, colorPicker, emptyState, startSwipe, shareOrCopy, secTitle, eyeButton } from '../ui.js';
 import { catOf, walletSelect, saveTx } from './common.js';
 import { categoryChips, bindCategoryAdd, editCategory, manageCategories } from './categories.js';
 import { billItems } from './billitems.js';
@@ -39,6 +39,7 @@ export function render(root) {
     <header class="page-head">
       <h1>การเงิน</h1>
       <div class="head-actions">
+        ${eyeButton()}
         <button class="icon-btn" data-act="scan" aria-label="สแกนสลิป">${icon('scan', 22)}</button>
         <button class="icon-btn" data-act="menu" aria-label="เมนูการเงิน">${icon('more', 22)}</button>
       </div>
@@ -1305,7 +1306,7 @@ async function qrSheet({ amount, title, message }) {
     title,
     body: `<div class="qr-box">
       <div data-qr class="qr-img"><span class="muted small">กำลังสร้าง QR…</span></div>
-      <b class="qr-amount">${money(amount)}</b>
+      <b class="qr-amount">${moneyPlain(amount)}</b>
       <span class="muted small">พร้อมเพย์ ${esc(store.settings().promptpayName || '')} ••${esc(target.slice(-4))}</span>
       <div class="btn-row"><button class="btn btn-primary" data-share>แชร์ (LINE ฯลฯ)</button></div>
     </div>`,
@@ -1476,7 +1477,7 @@ function loanSheet(l) {
         const a = btn.dataset.a;
         const i = F.loanInfo(l);
         if (a === 'pay') return loanPaySheet(l, draw);
-        if (a === 'qr') return qrSheet({ amount: i.nextAmount, title: `ทวง ${l.person} งวดที่ ${i.nextIndex}`, message: `${l.person} งวดที่ ${i.nextIndex}/${i.months} ยอด ${money(i.nextAmount)} ครบกำหนด ${fmtDate(i.nextDue)} สแกน QR พร้อมเพย์ได้เลยนะ 🙏` });
+        if (a === 'qr') return qrSheet({ amount: i.nextAmount, title: `ทวง ${l.person} งวดที่ ${i.nextIndex}`, message: `${l.person} งวดที่ ${i.nextIndex}/${i.months} ยอด ${moneyPlain(i.nextAmount)} ครบกำหนด ${fmtDate(i.nextDue)} สแกน QR พร้อมเพย์ได้เลยนะ 🙏` });
         if (a === 'edit') {
           close();
           return editLoan(l);
@@ -1659,10 +1660,10 @@ function splitSheet(s) {
           });
           return draw();
         }
-        if (a === 'qr') return qrSheet({ amount: p.amount, title: `${p.name} · ${s.title}`, message: `${p.name} ค่า${s.title} ${money(p.amount)} สแกน QR พร้อมเพย์ได้เลย 🙏` });
+        if (a === 'qr') return qrSheet({ amount: p.amount, title: `${p.name} · ${s.title}`, message: `${p.name} ค่า${s.title} ${moneyPlain(p.amount)} สแกน QR พร้อมเพย์ได้เลย 🙏` });
         if (a === 'share') {
           const waiting = s.people.filter((x) => !x.paid);
-          const text = `หารค่า${s.title} ${money(s.total)}\n${waiting.map((x) => `• ${x.name} ${money(x.amount)}`).join('\n')}\nสแกน QR พร้อมเพย์ได้เลย 🙏`;
+          const text = `หารค่า${s.title} ${moneyPlain(s.total)}\n${waiting.map((x) => `• ${x.name} ${moneyPlain(x.amount)}`).join('\n')}\nสแกน QR พร้อมเพย์ได้เลย 🙏`;
           const same = waiting.every((x) => x.amount === waiting[0].amount);
           if (same && store.settings().promptpay) {
             try {

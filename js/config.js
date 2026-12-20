@@ -11,7 +11,8 @@ export const DRIVE_SECTIONS = {
   backups: { name: 'สำรองข้อมูล', legacy: 'backups' },
   slips: { name: 'สลิป', legacy: 'slips' },
   loans: { name: 'หลักฐานเงินยืม', legacy: 'loans' },
+  products: { name: 'รูปสินค้า' },
   old: { name: 'ของเก่า' },
 };
 
-export const APP_VERSION = '1.0.0';
+export const APP_VERSION = '1.1.0';

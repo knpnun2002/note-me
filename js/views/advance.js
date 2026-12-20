@@ -4,7 +4,7 @@
 import * as store from '../store.js';
 import * as F from '../finance.js';
 import * as slips from '../slips.js';
-import { esc, uid, today, fmtDate, relDay, money, parseAmount } from '../utils.js';
+import { esc, uid, today, fmtDate, relDay, money, moneyPlain, parseAmount } from '../utils.js';
 import { icon, openSheet, confirmBox, toast, progress, emptyState, shareOrCopy } from '../ui.js';
 import { walletSelect, saveTx } from './common.js';
 import { categoryChips, bindCategoryAdd } from './categories.js';
@@ -258,10 +258,10 @@ export function advanceSheet({ id, txIds }, { qr }) {
           case 'collect':
             return collectSheet(s, p, draw);
           case 'qr':
-            return qr({ amount: F.personLeft(p), title: `${p.name} · ${s.title}`, message: `${p.name} ค่า${s.title} ${money(F.personLeft(p))} สแกน QR พร้อมเพย์ได้เลย 🙏` });
+            return qr({ amount: F.personLeft(p), title: `${p.name} · ${s.title}`, message: `${p.name} ค่า${s.title} ${moneyPlain(F.personLeft(p))} สแกน QR พร้อมเพย์ได้เลย 🙏` });
           case 'share':
             return shareOrCopy({
-              text: `ค่า${s.title}ที่จ่ายให้ไปก่อน\n${s.people.filter((x) => F.personLeft(x) > 0).map((x) => `• ${x.name} ${money(F.personLeft(x))}`).join('\n')}\nโอนคืนได้เลยนะ 🙏`,
+              text: `ค่า${s.title}ที่จ่ายให้ไปก่อน\n${s.people.filter((x) => F.personLeft(x) > 0).map((x) => `• ${x.name} ${moneyPlain(F.personLeft(x))}`).join('\n')}\nโอนคืนได้เลยนะ 🙏`,
             });
           case 'edit':
             return editAdvance(s, draw);

@@ -3,6 +3,9 @@ import * as L from '../logic.js';
 import { esc, today, addDays, weekStart, parseKey, TH_DAYS, TH_DAYS_SHORT, TH_MONTHS_SHORT, fmtDate, fmtDateLong, fmtDateTime, relDay, monthOf, addMonths, daysInMonth, fmtMonth, weekday, pad, debounce, COLORS } from '../utils.js';
 import { icon, openSheet, confirmBox, toast, progress, colorPicker, emptyState, ring } from '../ui.js';
 import { TEMPLATE_GROUPS, templateHabit, ICONS } from '../habit-templates.js';
+import { AUTO } from '../learn.js';
+import * as W from '../work.js';
+import { areaSelect, lifeGoalSelect } from './life.js';
 import { downloadIcs, googleCalendarUrl, isIOS } from '../reminders.js';
 
 let tab = 'today';
@@ -170,7 +173,7 @@ document.addEventListener('change', (e) => {
   else habitAction('set', h, input.dataset.date, value);
 });
 
-function saveNote(date, fields, opts) {
+export function saveNote(date, fields, opts) {
   const cur = store.get('notes', date) || { id: date, date, text: '', mood: 0 };
   const next = { ...cur, ...fields };
   if (!next.text && !next.mood) store.remove('notes', date, opts);
@@ -776,6 +779,14 @@ export function editHabit(h) {
       <label class="field"><span>เวลาเตือน (ถ้ามี)</span><input name="reminder" type="time" value="${h.reminder || ''}"></label>
       <p class="hint">ตั้งเวลาเตือนแล้ว บันทึกเสร็จจะให้เพิ่มนัดลงปฏิทินในเครื่อง</p>
 
+      <label class="field"><span>อยู่ด้านไหนของชีวิต</span>${areaSelect('areaId', h.areaId)}</label>
+      <details class="more-opts" ${h.auto || h.lifeGoalId || h.work ? 'open' : ''}><summary>ตัวเลือกเพิ่มเติม</summary><div class="form">
+        <label class="field"><span>ช่วยเป้าหมายชีวิตไหน</span>${lifeGoalSelect('lifeGoalId', h.lifeGoalId)}</label>
+        <label class="field"><span>ติ๊กให้เองเมื่อ</span><select name="auto"><option value="">ไม่ใช้ ติ๊กเอง</option>${Object.entries(AUTO).map(([k, v]) => `<option value="${k}" ${k === h.auto ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+        <label class="check-line"><input type="checkbox" name="work" ${h.work ? 'checked' : ''}><span>แสดงในหน้างาน (งานประจำวัน)</span></label>
+        ${W.programs().length ? `<label class="field" data-program><span>วิธีทำอยู่ในการ์ดโปรแกรม</span><select name="programId"><option value="">ไม่ผูก</option>${W.programs().map((p) => `<option value="${p.id}" ${p.id === h.programId ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>` : ''}
+      </div></details>
+
       <div class="field"><span>สี</span>${colorPicker(COLORS, h.color)}</div>
 
       <div class="sheet-actions">
@@ -804,6 +815,8 @@ export function editHabit(h) {
       const showFields = () => {
         const shown = [form.elements.type.value, form.elements.freq.value];
         for (const el of form.querySelectorAll('[data-show]')) el.hidden = !shown.includes(el.dataset.show);
+        const program = form.querySelector('[data-program]');
+        if (program) program.hidden = !form.elements.work.checked;
       };
       form.onchange = showFields;
       showFields();
@@ -838,6 +851,11 @@ export function editHabit(h) {
           endDate,
           reminder,
           color: f.color.value,
+          areaId: f.areaId.value,
+          lifeGoalId: f.lifeGoalId.value,
+          auto: f.auto.value,
+          work: f.work.checked,
+          programId: f.programId ? f.programId.value : h.programId || '',
           createdAt: h.createdAt || Date.now(),
           order: h.order ?? store.all('habits').length,
         });

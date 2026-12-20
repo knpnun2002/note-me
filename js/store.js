@@ -2,13 +2,16 @@
 // ทุก record มี updatedAt และการลบจะเหลือ { id, deleted: true, updatedAt } ไว้
 // เพื่อให้รวมข้อมูลจากหลายเครื่องได้ทีละรายการ (record ที่ใหม่กว่าชนะ)
 
-import { uid } from './utils.js';
+import { uid, today } from './utils.js';
 
 export const COLLECTIONS = [
   'habits', 'habitLogs', 'notes',
   'tasks', 'projects', 'sections', 'taskLog',
   'transactions', 'categories', 'recurring', 'goals',
   'wallets', 'payees', 'loans', 'splits',
+  'subjects', 'knowledge', 'sessions',
+  'products', 'programs',
+  'areas', 'lifeGoals',
   'settings',
 ];
 
@@ -39,6 +42,24 @@ const DEFAULT_CATEGORIES = [
   ['c_salary', 'income', 'เงินเดือน', '#2e7d6b'],
   ['c_side', 'income', 'รายได้เสริม', '#3b6ea8'],
   ['c_other_in', 'income', 'อื่นๆ', '#9ca3af'],
+];
+
+// ชีวิต 6 ด้าน (แก้ชื่อ ไอคอน สี ได้ในหน้าชีวิต)
+const DEFAULT_AREAS = [
+  ['a_health', 'สุขภาพ', '💪', '#10b981'],
+  ['a_money', 'การเงิน', '💰', '#f5a50b'],
+  ['a_work', 'งาน', '💼', '#2563eb'],
+  ['a_learn', 'การเรียนรู้', '📚', '#8b5cf6'],
+  ['a_people', 'ความสัมพันธ์', '❤️', '#ec4899'],
+  ['a_joy', 'ความสุขและพักผ่อน', '🌿', '#0ea5e9'],
+];
+
+// วิชาเริ่มต้น needsCheck = ข้อมูลเปลี่ยนได้ โน้ตใหม่จะมีป้าย "ยังไม่ได้เช็ก"
+const DEFAULT_SUBJECTS = [
+  ['s_marketing', 'Marketing', '📣', '#ec4899', 'marketing', false, ['การตลาด', 'มาร์เก็ตติ้ง']],
+  ['s_english', 'ภาษาอังกฤษ', '🔤', '#2563eb', 'language', false, ['english', 'อังกฤษ']],
+  ['s_stock', 'หุ้น', '📈', '#10b981', 'stock', true, ['ลงทุน', 'การลงทุน', 'stock', 'stocks']],
+  ['s_tax', 'ภาษี', '🧾', '#f97316', 'tax', true, ['tax', 'ภาษีเงินได้']],
 ];
 
 const DEFAULT_SETTINGS = { id: 'app', backupIntervalDays: 7, backupKeep: 10, autoConnect: true, lastBackupAt: 0, dailyGoal: 5, weeklyGoal: 25 };
@@ -109,6 +130,24 @@ function ensureDefaults() {
     DEFAULT_PROJECTS.forEach(([id, name, icon, color], i) => {
       doc.projects[id] = { id, name, icon, color, order: i, view: 'list', updatedAt: 0 };
     });
+  }
+  if (!Object.keys(doc.areas).length) {
+    DEFAULT_AREAS.forEach(([id, name, icon, color], i) => {
+      doc.areas[id] = { id, name, icon, color, order: i, updatedAt: 0 };
+    });
+  }
+  if (!Object.keys(doc.subjects).length) {
+    DEFAULT_SUBJECTS.forEach(([id, name, icon, color, style, needsCheck, aliases], i) => {
+      doc.subjects[id] = { id, name, icon, color, style, needsCheck, aliases, claude: '', gemini: '', order: i, updatedAt: 0 };
+    });
+  }
+  // กิจวัตรที่ติ๊กเองเมื่อบันทึกการเรียน ใส่ให้ครั้งเดียว ลบแล้วไม่กลับมา
+  if (!('h_study' in doc.habits)) {
+    doc.habits.h_study = {
+      id: 'h_study', name: 'เรียนวันนี้', icon: '📚', desc: 'ติ๊กให้เองเมื่อบันทึกการเรียน', type: 'check', target: 1, unit: '',
+      freq: { kind: 'daily' }, color: '#8b5cf6', startDate: today(), endDate: '', reminder: '', areaId: 'a_learn', auto: 'study',
+      order: 999, createdAt: Date.now(), updatedAt: 1,
+    };
   }
   if (!Object.keys(doc.wallets).length) {
     DEFAULT_WALLETS.forEach(([id, name, badge, color, aliases], i) => {
@@ -203,7 +242,8 @@ export const setSettings = (fields, opts) => patch('settings', 'app', fields, op
 // ---------- ซิงค์ / สำรอง ----------
 
 export function merge(a, b) {
-  const out = emptyDoc();
+  // คอลเลกชันที่เวอร์ชันนี้ยังไม่รู้จัก (มาจากเครื่องที่อัปเดตก่อน) เก็บไว้ตามเดิม ไม่ให้หาย
+  const out = { ...a, ...b, ...emptyDoc() };
   for (const c of COLLECTIONS) {
     const A = a?.[c] || {};
     const B = b?.[c] || {};
@@ -246,6 +286,11 @@ export function restore(backup) {
   const now = Date.now();
   const next = emptyDoc();
   for (const c of COLLECTIONS) {
+    // ไฟล์สำรองเก่าที่ยังไม่มีคอลเลกชันนี้ บอกไม่ได้ว่าควรว่าง จึงเก็บของปัจจุบันไว้
+    if (!backup[c]) {
+      next[c] = doc[c];
+      continue;
+    }
     for (const [id, r] of Object.entries(backup[c] || {})) next[c][id] = { ...r, updatedAt: now };
     for (const id of Object.keys(doc[c])) {
       if (!(id in next[c])) next[c][id] = { id, deleted: true, updatedAt: now };

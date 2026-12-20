@@ -7,13 +7,27 @@ import * as habits from './views/habits.js';
 import * as plan from './views/plan.js';
 import * as money from './views/money.js';
 import * as settings from './views/settings.js';
+import * as learn from './views/learn.js';
+import * as work from './views/work.js';
+import * as life from './views/life.js';
+import * as summary from './views/summary.js';
+import * as more from './views/more.js';
+import { mountTimerBar } from './views/focus.js';
+import { onTimer } from './timer.js';
+import { onPrivacy, initPrivacy } from './privacy.js';
 
 const ROUTES = {
   home: { view: dashboard, label: 'หน้าหลัก', icon: 'home' },
   habits: { view: habits, label: 'กิจวัตร', icon: 'habits' },
   plan: { view: plan, label: 'แพลน', icon: 'plan' },
   money: { view: money, label: 'การเงิน', icon: 'money' },
-  settings: { view: settings, label: 'ตั้งค่า', icon: 'settings' },
+  // side: อยู่ในเมนูซ้ายบนคอม ส่วนบนมือถือเข้าผ่าน "เพิ่มเติม"
+  learn: { view: learn, label: 'เรียนรู้', icon: 'book', side: true },
+  work: { view: work, label: 'งาน', icon: 'work', side: true },
+  life: { view: life, label: 'ชีวิต', icon: 'life', side: true },
+  summary: { view: summary, label: 'สรุป', icon: 'chart', side: true },
+  settings: { view: settings, label: 'ตั้งค่า', icon: 'settings', side: true },
+  more: { view: more, label: 'เพิ่มเติม', icon: 'grid', mobile: true },
 };
 
 const main = document.getElementById('main');
@@ -31,7 +45,7 @@ function renderNav() {
     ${Object.entries(ROUTES)
       .map(
         ([k, r]) =>
-          `<a href="#/${k === 'home' ? '' : k}" class="${k === cur ? 'sel' : ''}" ${k === cur ? 'aria-current="page"' : ''}>${icon(r.icon, 22)}<span>${r.label}</span></a>`
+          `<a href="#/${k === 'home' ? '' : k}" class="${k === cur ? 'sel' : ''} ${r.side ? 'side' : ''} ${r.mobile ? 'mobile' : ''} ${k === 'more' && ROUTES[cur].side ? 'within' : ''}" ${k === cur ? 'aria-current="page"' : ''}>${icon(r.icon, 22)}<span>${r.label}</span></a>`
       )
       .join('')}`;
 }
@@ -78,6 +92,12 @@ async function start() {
     L.generateRecurring();
     render();
   });
+
+  // ปุ่มเริ่มเรียนในหน้าเหล่านี้เปลี่ยนตามตัวจับเวลา
+  onTimer(() => ['learn', 'home'].includes(route()) && render());
+  mountTimerBar();
+  initPrivacy();
+  onPrivacy(render);
 
   render();
   sync.init(redirect);
