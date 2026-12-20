@@ -2,11 +2,12 @@
 //
 // transaction: { type: 'expense'|'income'|'transfer', amount, categoryId, walletId, toWalletId (โอน),
 //                payee, note, date, status?: 'pending' (สลิปรอยืนยัน), excluded? (ยืม/หาร ไม่นับเป็นรายจ่าย),
-//                recurringId?, billMonth?, loanId?, splitId?, taxTag?, slipHash?, slipFileId? }
+//                recurringId?, billMonth?, loanId?, splitId?, taxTag?, slipHash?, slipFileId?,
+//                items? [{ id, name, amount, categoryId }] (แยกของในบิล), goalId? (โอนของเป้าออม) }
 
 import * as store from './store.js';
 import { today, monthOf, addMonths, daysInMonth, pad, addDays, money } from './utils.js';
-import { categories, monthSummary, installmentIndex } from './logic.js';
+import { categories, monthSummary, installmentIndex, txParts } from './logic.js';
 import { parseQuickAdd } from './quickadd.js';
 
 const round2 = (n) => Math.round(n * 100) / 100;
@@ -153,6 +154,26 @@ export function dismissBillSuggestion(key) {
 // ถ้าใส่ยอดตั้งต้นครบทุกกระเป๋า: เงินในกระเป๋าทั้งหมด − บิลที่ยังไม่จ่ายถึงสิ้นเดือน
 // ถ้ายังไม่ได้ใส่: รายรับเดือนนี้ − ใช้ไปแล้ว − บิลที่ยังไม่จ่าย
 
+// เงินที่กันไว้ในเป้าออม แยกตามกระเป๋าที่เก็บ (นับเฉพาะกระเป๋าที่ยังใช้อยู่)
+export function reservedByWallet() {
+  const active = new Set(wallets().map((w) => w.id));
+  const map = new Map();
+  for (const g of store.all('goals')) {
+    if (!active.has(g.walletId) || !(g.saved > 0)) continue;
+    map.set(g.walletId, round2((map.get(g.walletId) || 0) + g.saved));
+  }
+  return map;
+}
+
+// ยอดออมสุทธิของเดือน จากประวัติเป้าออม (ไม่นับการแก้ตัวเลขด้วยมือ)
+export function savedInMonth(mk) {
+  let n = 0;
+  for (const g of store.all('goals')) {
+    for (const h of g.history || []) if (!h.adjust && h.date.startsWith(mk)) n += h.amount;
+  }
+  return round2(n);
+}
+
 export function safeToSpend() {
   const t = today();
   const mk = monthOf(t);
@@ -162,9 +183,11 @@ export function safeToSpend() {
   const ws = wallets();
   const allSet = ws.length > 0 && ws.every((w) => w.initialBalance != null);
   const cash = allSet ? sum(ws.map(walletBalance)) : null;
-  const left = round2(allSet ? cash - billsTotal : s.income - s.expense - billsTotal);
+  // โหมดกระเป๋า: หักเงินออมที่กันไว้ทั้งหมด, โหมดรายรับ: หักที่ออมในเดือนนี้
+  const reserved = allSet ? sum([...reservedByWallet().values()]) : savedInMonth(mk);
+  const left = round2(allSet ? cash - billsTotal - reserved : s.income - s.expense - billsTotal - reserved);
   const daysLeft = daysInMonth(mk) - Number(t.slice(8)) + 1;
-  return { mode: allSet ? 'wallets' : 'income', cash, income: s.income, spent: s.expense, billsTotal, unpaid, left, daysLeft, perDay: left > 0 ? left / daysLeft : 0 };
+  return { mode: allSet ? 'wallets' : 'income', cash, income: s.income, spent: s.expense, billsTotal, reserved, unpaid, left, daysLeft, perDay: left > 0 ? left / daysLeft : 0 };
 }
 
 // ---------- จำผู้รับ -> หมวด ----------
@@ -182,11 +205,13 @@ export function rememberPayee(tx) {
 
 // เดาหมวดจากคำในชื่อ (ใช้เมื่อยังไม่เคยจ่ายผู้รับคนนี้)
 const KEYWORDS = [
+  // ของใช้ต้องมาก่อน เพราะ "น้ำยา" "ยาสีฟัน" มีคำว่า น้ำ / ยา อยู่ด้วย
+  ['c_goods', /สบู่|ยาสีฟัน|แปรงสีฟัน|ทิชชู|ทิชชู่|กระดาษชำระ|แชมพู|ครีมนวด|ผงซักฟอก|น้ำยา|ถุงขยะ|ผ้าอนามัย|โกนหนวด|ฟองน้ำ|ไม้กวาด|หลอดไฟ|น้ำหอม|ของใช้/i],
   ['c_food', /ข้าว|กาแฟ|ชา|ก๋วยเตี๋ยว|อาหาร|ขนม|น้ำ(?!มัน)|มื้อ|หมูกระทะ|ชาบู|บุฟเฟ่|pizza|kfc|mcdonald|starbucks|café|cafe|bakery|ไก่|ส้มตำ|ร้านอาหาร|grabfood|lineman|foodpanda|robinhood/i],
   ['c_transport', /bts|mrt|แท็กซี่|taxi|grab(?!food)|bolt|น้ำมัน|ทางด่วน|ค่ารถ|วินมอไซ|รถเมล์|ปตท|ptt|shell|bangchak|บางจาก|ที่จอดรถ/i],
   ['c_home', /ค่าเช่า|ค่าห้อง|คอนโด|หอพัก|ส่วนกลาง/i],
   ['c_bills', /ค่าไฟ|ค่าน้ำประปา|ค่าน้ำ|ค่าเน็ต|อินเทอร์เน็ต|ค่าโทร|ais|dtac|true(?!money)|3bb|การไฟฟ้า|การประปา|บัตรเครดิต|ประกัน/i],
-  ['c_shopping', /shopee|lazada|7-?11|เซเว่น|lotus|โลตัส|big ?c|makro|แม็คโคร|ช้อป|ซื้อ|ห้าง|central|เสื้อ|รองเท้า|ikea|uniqlo/i],
+  ['c_shopping', /shopee|lazada|7-?11|7-?eleven|เซเว่น|lotus|โลตัส|big ?c|makro|แม็คโคร|ช้อป|ซื้อ|ห้าง|central|เสื้อ|รองเท้า|ikea|uniqlo/i],
   ['c_health', /ยา|หมอ|คลินิก|โรงพยาบาล|รพ\.|ฟิตเนส|fitness|ทำฟัน|ตรวจสุขภาพ|วิตามิน/i],
   ['c_fun', /netflix|spotify|youtube|disney|หนัง|ดูหนัง|เกม|game|steam|คอนเสิร์ต|เที่ยว|ตั๋ว|major|sf ?cinema/i],
   ['c_edu', /คอร์ส|course|หนังสือ|เรียน|ติว|udemy|สัมมนา/i],
@@ -202,8 +227,32 @@ export function guessCategory(text, type) {
     if (/ขาย|ลูกค้า|ค่าคอม|ฟรีแลนซ์|freelance/.test(text) && has('c_side')) return 'c_side';
     return categories('income').at(-1)?.id;
   }
-  for (const [id, re] of KEYWORDS) if (re.test(text) && has(id)) return id;
-  return categories('expense').at(-1)?.id;
+  return matchCategory(text) || categories('expense').at(-1)?.id;
+}
+
+// หมวดรายจ่ายจากคำในชื่อ คืน null ถ้าไม่รู้
+export function matchCategory(text) {
+  for (const [id, re] of KEYWORDS) if (re.test(text) && store.get('categories', id)) return id;
+  return null;
+}
+
+// ของในบิล: จำว่าชื่อนี้เคยอยู่หมวดไหน
+const itemKey = (name) => `it:${String(name || '').toLowerCase().replace(/\s+/g, ' ').trim()}`;
+
+export function itemCategory(name) {
+  if (!String(name || '').trim()) return null;
+  const memory = store.get('payees', itemKey(name));
+  if (memory?.categoryId && store.get('categories', memory.categoryId)) return memory.categoryId;
+  return matchCategory(name);
+}
+
+export function rememberItems(tx) {
+  for (const i of tx.items || []) {
+    if (!i.name || !i.categoryId) continue;
+    const id = itemKey(i.name);
+    if (store.get('payees', id)?.categoryId === i.categoryId) continue;
+    store.put('payees', { id, name: i.name, type: 'item', categoryId: i.categoryId }, { silent: true });
+  }
 }
 
 // ---------- พิมพ์ภาษาไทย: "กาแฟ 65 ทรูมันนี่", "เงินเดือน 25000 make", "โอน 1000 kbank ไป make" ----------
@@ -319,20 +368,21 @@ export function taxSummary(year) {
 export function transactionsCsv() {
   const typeName = { expense: 'รายจ่าย', income: 'รายรับ', transfer: 'โอน' };
   const cell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-  const rows = [['วันที่', 'ประเภท', 'จำนวนเงิน', 'หมวด', 'กระเป๋า', 'ไปกระเป๋า', 'ผู้รับ/ผู้จ่าย', 'โน้ต', 'ลดหย่อนภาษี', 'ไม่นับเป็นรายจ่าย']];
+  const rows = [['วันที่', 'ประเภท', 'จำนวนเงิน', 'หมวด', 'กระเป๋า', 'ไปกระเป๋า', 'ผู้รับ/ผู้จ่าย', 'โน้ต', 'ลดหย่อนภาษี', 'ไม่นับเป็นรายจ่าย', 'ของที่ซื้อ']];
   const txs = store.all('transactions').filter((t) => t.status !== 'pending').sort((a, b) => a.date.localeCompare(b.date));
   for (const t of txs) {
-    rows.push([
+    for (const p of txParts(t)) rows.push([
       t.date,
       typeName[t.type] || t.type,
-      t.amount,
-      store.get('categories', t.categoryId)?.name || '',
+      p.amount,
+      store.get('categories', p.categoryId)?.name || '',
       wallet(t.walletId)?.name || '',
       wallet(t.toWalletId)?.name || '',
       t.payee || '',
       t.note || '',
       t.taxTag ? TAX_TAGS[t.taxTag] : '',
       t.excluded ? 'ใช่' : '',
+      p.name || (p.rest ? 'ส่วนที่เหลือของบิล' : ''),
     ]);
   }
   return '﻿' + rows.map((r) => r.map(cell).join(',')).join('\r\n');

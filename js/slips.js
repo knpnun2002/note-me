@@ -251,7 +251,7 @@ export async function uploadPending() {
     for (const t of store.all('transactions')) {
       if (t.slipHash && !t.slipFileId) {
         const blob = await store.kvGet(imageKey(t.id));
-        if (blob) store.patch('transactions', t.id, { slipFileId: await sync.uploadBlob(blob, `slip-${t.date}-${t.id}.jpg`) }, { silent: true });
+        if (blob) store.patch('transactions', t.id, { slipFileId: await sync.uploadBlob(blob, `slip-${t.date}-${t.id}.jpg`, 'slips', t.date.slice(0, 7)) }, { silent: true });
       }
     }
     for (const l of store.all('loans')) {

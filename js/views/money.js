@@ -6,7 +6,12 @@ import * as F from '../finance.js';
 import * as slips from '../slips.js';
 import * as pp from '../promptpay.js';
 import { esc, uid, today, monthOf, addMonths, fmtMonth, fmtDate, relDay, money, parseAmount, dayDiff, COLORS } from '../utils.js';
-import { icon, openSheet, confirmBox, toast, progress, colorPicker, emptyState, startSwipe, shareOrCopy } from '../ui.js';
+import { icon, openSheet, confirmBox, toast, progress, colorPicker, emptyState, startSwipe, shareOrCopy, secTitle } from '../ui.js';
+import { catOf, walletSelect } from './common.js';
+import { categoryChips, bindCategoryAdd, editCategory, manageCategories } from './categories.js';
+import { billItems } from './billitems.js';
+import { openCategory } from './catdetail.js';
+import { goalsTab, goalCard, editGoal, addToGoal, goalOfTx, syncGoalTx, removeGoalTx } from './goals.js';
 
 let tab = 'overview';
 let month = monthOf(today());
@@ -14,8 +19,12 @@ let loanMode = 'loans';
 
 const TABS = { overview: 'ภาพรวม', list: 'รายการ', bills: 'บิล', loans: 'ยืม/หาร', goals: 'เป้าออม' };
 
-const catOf = (id) => store.get('categories', id) || { name: 'ไม่มีหมวด', color: '#9ca3af' };
 const pending = () => store.all('transactions').filter((t) => t.status === 'pending').sort((a, b) => b.createdAt - a.createdAt);
+
+// ให้หน้าอื่นพาไปเปิดแท็บที่ต้องการได้
+export function openTab(name) {
+  tab = name;
+}
 
 export function render(root) {
   root.innerHTML = `
@@ -29,7 +38,7 @@ export function render(root) {
     <nav class="tabs" role="tablist">
       ${Object.entries(TABS).map(([k, v]) => `<button role="tab" class="${k === tab ? 'sel' : ''}" aria-selected="${k === tab}" data-tab="${k}">${v}</button>`).join('')}
     </nav>
-    ${{ overview, list, bills: billsTab, loans: loansTab, goals }[tab]()}
+    ${{ overview, list, bills: billsTab, loans: loansTab, goals: goalsTab }[tab]()}
     <div class="fab-space"></div>
     <button class="fab" data-act="add" aria-label="เพิ่ม">${icon('plus', 26)}</button>
     <input type="file" accept="image/*" multiple hidden data-slips>
@@ -78,6 +87,8 @@ export function render(root) {
         return walletsSheet();
       case 'budget':
         return editBudgets();
+      case 'cat':
+        return openCategory(el.dataset.cat, monthOf(today()), { onTx: (txId) => editTransaction(store.get('transactions', txId)) });
       case 'pay-bill': {
         const r = store.get('recurring', id);
         return payBillSheet(r, el.dataset.mk);
@@ -226,7 +237,9 @@ function overview() {
   const mk = monthOf(today());
   const sum = L.monthSummary(mk);
   const left = Math.max(0, s.left);
-  const barTotal = s.spent + s.billsTotal + left || 1;
+  const saved = Math.max(0, s.reserved);
+  const reserved = F.reservedByWallet();
+  const barTotal = s.spent + s.billsTotal + saved + left || 1;
 
   return `
     <section class="card pad hero">
@@ -235,17 +248,19 @@ function overview() {
       <div class="hero-bar" aria-hidden="true">
         <span class="spent" style="width:${(s.spent / barTotal) * 100}%"></span>
         <span class="bills" style="width:${(s.billsTotal / barTotal) * 100}%"></span>
+        <span class="saved" style="width:${(saved / barTotal) * 100}%"></span>
         <span class="left" style="width:${(left / barTotal) * 100}%"></span>
       </div>
       <div class="hero-legend small">
         <span><i class="lg-spent"></i>ใช้ไป ${money(s.spent)}</span>
         <span><i class="lg-bills"></i>บิลที่ยังไม่จ่าย ${money(s.billsTotal)}</span>
+        ${saved ? `<span><i class="lg-saved"></i>กันไว้ออม ${money(saved)}</span>` : ''}
       </div>
       <p class="hero-day">อีก ${s.daysLeft} วันสิ้นเดือน · ใช้ได้วันละ ~<b>${money(Math.floor(s.perDay))}</b></p>
       ${s.left < 0 ? `<p class="hero-note">ใช้เกินไป ${money(-s.left)} เดือนหน้าค่อยว่ากันใหม่ 🌱</p>` : ''}
       <p class="hint">${
         s.mode === 'wallets'
-          ? `คิดจากเงินในกระเป๋า ${money(s.cash)} หักบิลที่ยังไม่จ่าย`
+          ? `คิดจากเงินในกระเป๋า ${money(s.cash)} หักบิลที่ยังไม่จ่ายและเงินที่ออมไว้`
           : `คิดจากรายรับเดือนนี้ ${money(s.income)} · <button class="link" data-act="set-balances">ใส่ยอดในกระเป๋า</button> เพื่อคิดจากเงินที่มีจริง`
       }</p>
     </section>
@@ -286,6 +301,7 @@ function overview() {
             <span class="wbadge">${esc(w.badge || w.name.slice(0, 2))}</span>
             <span class="wname">${esc(w.name)}</span>
             <b class="${F.walletBalance(w) == null ? 'muted' : ''}">${F.fmtBalance(w)}</b>
+            ${reserved.get(w.id) ? `<span class="wsaved">ออม ${money(reserved.get(w.id))}</span>` : ''}
           </button>`
         )
         .join('')}
@@ -351,11 +367,11 @@ function budgetCard(s) {
         .map((c) => {
           const used = s.byCat.get(c.id) || 0;
           const over = used > c.budget;
-          return `<div class="budget-item">
+          return `<button class="budget-item" data-act="cat" data-cat="${c.id}">
             <div class="row-between small"><span><i class="dot" style="background:${c.color}"></i>${esc(c.name)}</span>
               <span class="${over ? 'warn' : 'muted'}">${money(used)} / ${money(c.budget)}</span></div>
             ${progress(used / c.budget, over ? 'var(--warn)' : c.color, 'thin')}
-          </div>`;
+          </button>`;
         })
         .join('')}
     </div>
@@ -365,33 +381,18 @@ function budgetCard(s) {
 function categoryCard(s) {
   const rows = [...s.byCat.entries()].sort((a, b) => b[1] - a[1]);
   if (!rows.length) return '';
-  return `<div class="card pad">
-    <div class="donut-wrap">${donut(rows.map(([id, v]) => [catOf(id).color, v]), s.expense)}
-      <div class="legend">${rows
-        .map(([id, v]) => `<div class="row-between small"><span><i class="dot" style="background:${catOf(id).color}"></i>${esc(catOf(id).name)}</span>
-          <span>${money(v)} <span class="muted">${Math.round((v / s.expense) * 100)}%</span></span></div>`)
-        .join('')}</div></div>
-  </div>`;
-}
-
-function donut(parts, total) {
-  const r = 42;
-  const c = 2 * Math.PI * r;
-  let offset = 0;
-  const segs = parts
-    .map(([color, v]) => {
-      const len = (v / total) * c;
-      const seg = `<circle r="${r}" cx="60" cy="60" fill="none" stroke="${color}" stroke-width="14"
-        stroke-dasharray="${Math.max(0, len - 1.5).toFixed(2)} ${c.toFixed(2)}" stroke-dashoffset="${(-offset).toFixed(2)}"/>`;
-      offset += len;
-      return seg;
-    })
-    .join('');
-  return `<svg class="donut" viewBox="0 0 120 120" role="img" aria-label="สัดส่วนรายจ่าย">
-    <g transform="rotate(-90 60 60)">${segs}</g>
-    <text x="60" y="56" text-anchor="middle" class="donut-label">รวม</text>
-    <text x="60" y="72" text-anchor="middle" class="donut-value">${money(total)}</text>
-  </svg>`;
+  return `${secTitle('chart', 'จ่ายไปกับอะไร', '<span class="muted">แตะเพื่อดูรายการ</span>')}
+    <div class="card pad cat-bars">${rows
+      .map(([id, v]) => {
+        const c = catOf(id);
+        return `<button class="cat-bar" data-act="cat" data-cat="${id}">
+          <span class="name">${esc(c.name)}</span>
+          <span>${money(v)} <span class="muted small">${Math.round((v / s.expense) * 100)}%</span></span>
+          ${icon('right', 16)}
+          ${progress(v / rows[0][1], c.color, 'thin')}
+        </button>`;
+      })
+      .join('')}</div>`;
 }
 
 // ---------- รายการ ----------
@@ -439,9 +440,14 @@ export function txRow(t) {
       <span class="amount muted">${money(t.amount)}</span>
     </button>`;
   }
-  const c = catOf(t.categoryId);
-  const title = t.payee || t.note || c.name;
-  const sub = [t.payee || t.note ? c.name : '', w?.name || L.PAY_METHODS[t.method], t.excluded ? 'ยืม/หาร' : '', t.taxTag ? 'ลดหย่อนภาษี' : ''].filter(Boolean).join(' · ');
+  // บิลที่แยกของ: โชว์ทุกหมวดที่อยู่ในบิล สีตามหมวดที่จ่ายเยอะสุด
+  const byCat = new Map();
+  for (const p of L.txParts(t)) byCat.set(p.categoryId, (byCat.get(p.categoryId) || 0) + p.amount);
+  const cats = [...byCat].sort((a, b) => b[1] - a[1]).map(([id]) => catOf(id));
+  const c = cats[0];
+  const catText = cats.map((x) => x.name).join(' + ');
+  const title = t.payee || t.note || catText;
+  const sub = [t.payee || t.note ? catText : '', w?.name || L.PAY_METHODS[t.method], t.excluded ? 'ยืม/หาร' : '', t.taxTag ? 'ลดหย่อนภาษี' : ''].filter(Boolean).join(' · ');
   return `<button class="row tx-row" data-act="tx" data-id="${t.id}">
     <span class="avatar" style="--c:${c.color}">${esc(title.trim().slice(0, 1))}</span>
     <span class="row-text"><span class="row-title">${esc(title)}${t.recurringId ? ` <span class="tag">${icon('repeat', 12)}</span>` : ''}${t.slipHash ? ` <span class="tag">${icon('scan', 12)}</span>` : ''}</span>${sub ? `<span class="row-sub">${esc(sub)}</span>` : ''}</span>
@@ -571,105 +577,10 @@ function loansTab() {
   }`;
 }
 
-// ---------- เป้าออม ----------
-
-function goals() {
-  const items = store.all('goals').sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
-  if (!items.length) return `<div class="card">${emptyState('ยังไม่มีเป้าหมาย ลองตั้งเป้าแรก เช่น เงินสำรองฉุกเฉิน')}</div>`;
-  return items.map(goalCard).join('');
-}
-
-export function goalCard(g) {
-  const info = L.goalInfo(g);
-  return `<div class="card pad goal" data-id="${g.id}" style="--c:${g.color || 'var(--accent)'}">
-    <div class="row-between">
-      <button class="link-plain" data-act="goal"><b>${esc(g.name)}</b></button>
-      <span class="muted small">${Math.round(info.pct * 100)}%</span>
-    </div>
-    <div class="row-between small"><span>${money(g.saved || 0)}</span><span class="muted">เป้า ${money(g.target)}</span></div>
-    ${progress(info.pct, g.color)}
-    <div class="row-between small goal-foot">
-      <span class="muted">${
-        info.remaining <= 0
-          ? 'ถึงเป้าแล้ว 🎉'
-          : info.perMonth != null
-            ? `อีก ${money(info.remaining)} · ควรออมเดือนละ ${money(Math.ceil(info.perMonth))}`
-            : `อีก ${money(info.remaining)}`
-      }</span>
-      <button class="btn btn-sm" data-act="goal-add">${icon('plus', 16)} ออมเพิ่ม</button>
-    </div>
-  </div>`;
-}
+// หารกับเพื่อนมักเป็นค่าอาหาร ถ้าหมวดอาหารถูกลบแล้วใช้หมวดแรก
+const defaultSplitCategory = () => (store.get('categories', 'c_food') ? 'c_food' : L.categories('expense')[0]?.id || '');
 
 // ---------- ฟอร์มรายการ ----------
-
-function walletSelect(name, selected, { allowNone = false } = {}) {
-  return `<select name="${name}">
-    ${allowNone ? `<option value="">ไม่บันทึกในกระเป๋า</option>` : ''}
-    ${F.wallets().map((w) => `<option value="${w.id}" ${w.id === selected ? 'selected' : ''}>${esc(w.name)}</option>`).join('')}
-  </select>`;
-}
-
-function categoryChips(type, selected) {
-  return (
-    L.categories(type)
-      .map(
-        (c) =>
-          `<label class="chip cat-chip"><input type="radio" name="categoryId" value="${c.id}" ${c.id === selected ? 'checked' : ''}><span><i class="dot" style="background:${c.color}"></i>${esc(c.name)}</span></label>`
-      )
-      .join('') + `<button type="button" class="cat-add" data-cat-add="${type}">+ เพิ่มหมวด</button>`
-  );
-}
-
-// สร้างหมวดใหม่ (ถ้ามีชื่อซ้ำในประเภทเดียวกันอยู่แล้ว ใช้อันเดิม)
-function addCategory(type, name) {
-  const existing = L.categories(type).find((c) => c.name.trim().toLowerCase() === name.toLowerCase());
-  if (existing) return existing;
-  const n = L.categories().length;
-  return store.put('categories', { name, type, color: COLORS[n % COLORS.length], budget: 0, order: n });
-}
-
-// ชิป "+ เพิ่มหมวด" ในฟอร์ม: แตะแล้วพิมพ์ชื่อ กด Enter ได้หมวดใหม่ที่เลือกไว้ทันที
-function bindCategoryAdd(sheet) {
-  sheet.addEventListener('click', (e) => {
-    const btn = e.target.closest('[data-cat-add]');
-    if (!btn) return;
-    const type = btn.dataset.catAdd;
-    const box = btn.closest('[data-cats]');
-    const input = document.createElement('input');
-    input.className = 'cat-add-input';
-    input.maxLength = 40;
-    input.placeholder = 'ชื่อหมวดใหม่';
-    input.setAttribute('aria-label', 'ชื่อหมวดใหม่');
-    btn.replaceWith(input);
-    input.focus();
-    let done = false;
-    const finish = (save) => {
-      if (done) return;
-      done = true;
-      const name = input.value.trim();
-      if (save && name) {
-        const c = addCategory(type, name);
-        box.innerHTML = categoryChips(type, c.id);
-        box.querySelector(`[name=categoryId][value="${c.id}"]`)?.dispatchEvent(new Event('change', { bubbles: true }));
-        toast(`เพิ่มหมวด "${c.name}" แล้ว`);
-      } else {
-        const checked = box.querySelector('[name=categoryId]:checked')?.value;
-        box.innerHTML = categoryChips(type, checked);
-      }
-    };
-    input.addEventListener('keydown', (ev) => {
-      if (ev.key === 'Enter') {
-        ev.preventDefault();
-        finish(true);
-      } else if (ev.key === 'Escape') {
-        ev.stopPropagation();
-        finish(false);
-      }
-    });
-    input.addEventListener('blur', () => finish(true));
-  });
-}
 
 export function editTransaction(tx, type = 'expense') {
   const isNew = !tx;
@@ -677,23 +588,31 @@ export function editTransaction(tx, type = 'expense') {
   tx ??= { type, amount: '', categoryId: '', date: today(), walletId: F.defaultWalletId(), payee: '', note: '' };
   const bill = tx.recurringId ? store.get('recurring', tx.recurringId) : null;
   let categoryTouched = !!tx.categoryId && !isPending;
+  // รายการโอนของเป้าออม: แก้ยอด/วันที่ได้ แต่ประเภทและกระเป๋าล็อกไว้ ไม่งั้นยอดในเป้าจะไม่ตรง
+  const goal = goalOfTx(tx);
+  const lock = goal ? 'disabled' : '';
 
   openSheet({
     title: isPending ? 'ตรวจสลิป' : isNew ? 'บันทึกรายการ' : 'แก้ไขรายการ',
     body: `<form class="form" novalidate>
       ${tx.slipHash ? '<div class="slip-preview" data-slip><span class="muted small">กำลังโหลดรูปสลิป…</span></div>' : ''}
       <div class="seg">
-        <label><input type="radio" name="type" value="expense" ${tx.type === 'expense' ? 'checked' : ''}><span>รายจ่าย</span></label>
-        <label><input type="radio" name="type" value="income" ${tx.type === 'income' ? 'checked' : ''}><span>รายรับ</span></label>
-        <label><input type="radio" name="type" value="transfer" ${tx.type === 'transfer' ? 'checked' : ''}><span>โอนระหว่างกระเป๋า</span></label>
+        <label><input type="radio" name="type" value="expense" ${tx.type === 'expense' ? 'checked' : ''} ${lock}><span>รายจ่าย</span></label>
+        <label><input type="radio" name="type" value="income" ${tx.type === 'income' ? 'checked' : ''} ${lock}><span>รายรับ</span></label>
+        <label><input type="radio" name="type" value="transfer" ${tx.type === 'transfer' ? 'checked' : ''} ${lock}><span>โอนระหว่างกระเป๋า</span></label>
       </div>
+      ${goal ? `<p class="hint">รายการนี้เป็นการโอนของเป้าออม "${esc(goal.name)}" แก้หรือลบแล้วยอดในเป้าจะเปลี่ยนตาม</p>` : ''}
       <label class="field amount-field"><span>จำนวนเงิน (บาท)</span>
         <input name="amount" inputmode="decimal" placeholder="0" value="${tx.amount ?? ''}" ${isNew ? 'autofocus' : ''} autocomplete="off">
       </label>
       <label class="field" data-show="expense income"><span data-payee-label>${tx.type === 'income' ? 'ได้จาก' : 'จ่ายให้ / ร้าน'}</span>
         <input name="payee" value="${esc(tx.payee || '')}" placeholder="เช่น ร้านข้าวมันไก่, ลูกค้า" maxlength="60" autocomplete="off">
       </label>
-      <div class="field" data-show="expense income"><span>หมวดหมู่</span><div class="chips" data-cats>${categoryChips(tx.type === 'income' ? 'income' : 'expense', tx.categoryId)}</div></div>
+      <div class="field" data-show="expense income">
+        <div class="row-between"><span class="muted small" data-cat-label>หมวดหมู่</span><button type="button" class="cat-manage" data-cat-manage>จัดการหมวด</button></div>
+        <div class="chips" data-cats>${categoryChips(tx.type === 'income' ? 'income' : 'expense', tx.categoryId)}</div>
+      </div>
+      <div data-show="expense" data-items-host></div>
       <div class="field-row">
         <label class="field"><span data-wallet-label>${tx.type === 'income' ? 'เข้ากระเป๋า' : 'จากกระเป๋า'}</span>${walletSelect('walletId', tx.walletId || F.defaultWalletId())}</label>
         <label class="field" data-show="transfer"><span>ไปกระเป๋า</span>${walletSelect('toWalletId', tx.toWalletId || F.wallets().find((w) => w.id !== tx.walletId)?.id)}</label>
@@ -715,14 +634,37 @@ export function editTransaction(tx, type = 'expense') {
     onMount(sheet, close) {
       const form = sheet.querySelector('form');
       const f = form.elements;
+      let split = null; // ตัวแยกของในบิล
       const show = () => {
         const type = f.type.value;
         for (const el of form.querySelectorAll('[data-show]')) el.hidden = !el.dataset.show.split(' ').includes(type);
         sheet.querySelector('[data-payee-label]').textContent = type === 'income' ? 'ได้จาก' : 'จ่ายให้ / ร้าน';
         sheet.querySelector('[data-wallet-label]').textContent = type === 'income' ? 'เข้ากระเป๋า' : 'จากกระเป๋า';
+        sheet.querySelector('[data-cat-label]').textContent = type === 'expense' && split?.count() ? 'หมวดของส่วนที่เหลือ' : 'หมวดหมู่';
       };
+      const main = () => form.querySelector('[name=categoryId]:checked')?.value || '';
+      split = billItems(sheet.querySelector('[data-items-host]'), {
+        items: tx.items,
+        getTotal: () => parseAmount(f.amount.value) || 0,
+        getMain: main,
+        onChange(count, sum) {
+          f.amount.placeholder = sum > 0 ? String(sum) : '0';
+          const label = sheet.querySelector('[data-cat-label]');
+          label.textContent = f.type.value === 'expense' && count ? 'หมวดของส่วนที่เหลือ' : 'หมวดหมู่';
+        },
+      });
       show();
+      if (goal) f.walletId.disabled = f.toWalletId.disabled = true;
+      f.amount.addEventListener('input', () => split.status());
       bindCategoryAdd(sheet);
+      sheet.querySelector('[data-cat-manage]').onclick = () => {
+        const type = f.type.value === 'income' ? 'income' : 'expense';
+        manageCategories(type, (moved) => {
+          const current = main();
+          sheet.querySelector('[data-cats]').innerHTML = categoryChips(type, moved.get(current) || current);
+          split.refresh(moved);
+        });
+      };
       // สลิป: เตือนถ้าวันที่ที่อ่านได้เก่าผิดปกติ (OCR อาจอ่านเดือนผิด เช่น ธ.ค. เป็น ส.ค.)
       if (tx.slipHash) {
         const warnBox = sheet.querySelector('[data-old-date]');
@@ -738,17 +680,23 @@ export function editTransaction(tx, type = 'expense') {
         r.onchange = () => {
           if (r.value !== 'transfer') sheet.querySelector('[data-cats]').innerHTML = categoryChips(r.value, F.guessCategory(f.payee.value, r.value));
           show();
+          if (r.value === 'expense') split.refresh();
         };
       });
       form.addEventListener('change', (e) => {
-        if (e.target.name === 'categoryId') categoryTouched = true;
+        if (e.target.name !== 'categoryId') return;
+        categoryTouched = true;
+        split.refresh();
       });
       // เดาหมวดจากชื่อผู้รับ (ถ้ายังไม่ได้เลือกเอง)
       f.payee.oninput = () => {
         if (categoryTouched || f.type.value === 'transfer') return;
         const guess = F.guessCategory(f.payee.value, f.type.value);
         const radio = form.querySelector(`[name=categoryId][value="${guess}"]`);
-        if (radio) radio.checked = true;
+        if (radio && !radio.checked) {
+          radio.checked = true;
+          split.refresh();
+        }
       };
 
       if (tx.slipHash) {
@@ -760,16 +708,21 @@ export function editTransaction(tx, type = 'expense') {
 
       form.onsubmit = (e) => {
         e.preventDefault();
-        const amount = parseAmount(f.amount.value);
+        const type = f.type.value;
+        if (type === 'expense' && split.incomplete()) return toast(`ใส่ราคาของ "${split.incomplete().name.trim()}" ก่อน`);
+        const items = type === 'expense' ? split.read() : [];
+        // ไม่ได้พิมพ์ยอดบิล = ใช้ยอดรวมของทุกชิ้น
+        let amount = parseAmount(f.amount.value);
+        if (!(amount > 0) && items.length) amount = split.sum();
         if (!(amount > 0)) {
           toast('ใส่จำนวนเงินก่อน');
           return f.amount.focus();
         }
-        const type = f.type.value;
         if (type === 'transfer' && f.walletId.value === f.toWalletId.value) return toast('เลือกกระเป๋าปลายทางที่ต่างกัน');
         const categoryId = type === 'transfer' ? null : form.querySelector('[name=categoryId]:checked')?.value || F.guessCategory(f.payee.value, type);
-        saveTx({
+        const saved = saveTx({
           ...tx,
+          items: items.length ? items : undefined,
           type,
           amount,
           payee: type === 'transfer' ? '' : f.payee.value.trim(),
@@ -780,12 +733,18 @@ export function editTransaction(tx, type = 'expense') {
           note: f.note.value.trim(),
           taxTag: type === 'expense' ? f.taxTag.value || null : null,
         });
+        F.rememberItems(saved);
+        syncGoalTx(saved);
         close();
         toast(isPending ? 'ยืนยันแล้ว' : isNew ? 'บันทึกแล้ว' : 'แก้ไขแล้ว');
       };
       sheet.querySelector('[data-delete]')?.addEventListener('click', async () => {
-        if (!(await confirmBox(isPending ? 'ลบสลิปนี้?' : 'ลบรายการนี้?', { ok: 'ลบ', danger: true }))) return;
-        store.remove('transactions', tx.id);
+        const ask = goal ? `ลบรายการนี้? ยอดในเป้าออม "${goal.name}" จะเปลี่ยนตามด้วย` : isPending ? 'ลบสลิปนี้?' : 'ลบรายการนี้?';
+        if (!(await confirmBox(ask, { ok: 'ลบ', danger: true }))) return;
+        store.batch(() => {
+          removeGoalTx(tx);
+          store.remove('transactions', tx.id);
+        });
         close();
       });
     },
@@ -801,11 +760,13 @@ function walletSheet(w) {
     .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt)
     .slice(0, 8);
   const bal = F.walletBalance(w);
+  const saved = F.reservedByWallet().get(w.id) || 0;
   openSheet({
     title: w.name,
     body: `<div class="form">
       <div class="wallet-hero" style="--c:${w.color}"><span class="wbadge">${esc(w.badge || '')}</span>
-        <div><span class="muted small">ยอดในกระเป๋า</span><b>${bal == null ? 'ยังไม่ได้ตั้งยอด' : money(bal)}</b></div></div>
+        <div><span class="muted small">ยอดในกระเป๋า</span><b>${bal == null ? 'ยังไม่ได้ตั้งยอด' : money(bal)}</b>
+          ${saved ? `<span class="muted small">กันไว้ออม ${money(saved)}${bal == null ? '' : ` · ใช้ได้ ${money(bal - saved)}`}</span>` : ''}</div></div>
       <form class="field-inline" data-balance>
         <label class="field grow"><span>ยอดจริงตอนนี้ (ดูจากแอปธนาคาร)</span><input name="balance" inputmode="decimal" placeholder="${bal ?? '0'}"></label>
         <button class="btn">อัปเดต</button>
@@ -1266,7 +1227,7 @@ function editSplit() {
       <label class="field amount-field"><span>ยอดรวมที่เราจ่ายไปก่อน</span><input name="total" inputmode="decimal" placeholder="0"></label>
       <label class="field"><span>หารกับใครบ้าง (คั่นด้วย , หรือขึ้นบรรทัดใหม่)</span><textarea name="people" rows="2" placeholder="ต้น, มายด์, เบส"></textarea></label>
       <label class="toggle-row"><span>รวมเราด้วย<small>ปิดถ้าเราจ่ายแทนแต่ไม่ได้กิน/ใช้ด้วย</small></span><span class="switch"><input type="checkbox" name="me" checked><span></span></span></label>
-      <div class="field"><span>หมวด (ส่วนของเรา)</span><div class="chips" data-cats>${categoryChips('expense', 'c_food')}</div></div>
+      <div class="field"><span>หมวด (ส่วนของเรา)</span><div class="chips" data-cats>${categoryChips('expense', defaultSplitCategory())}</div></div>
       <div class="field-row">
         <label class="field"><span>จ่ายจาก</span>${walletSelect('walletId', F.defaultWalletId())}</label>
         <label class="field"><span>วันที่</span><input name="date" type="date" value="${today()}"></label>
@@ -1301,7 +1262,7 @@ function editSplit() {
         const id = uid();
         const date = f.date.value || today();
         const walletId = f.walletId.value;
-        const categoryId = form.querySelector('[name=categoryId]:checked')?.value || 'c_food';
+        const categoryId = form.querySelector('[name=categoryId]:checked')?.value || defaultSplitCategory();
         store.batch(() => {
           const txIds = [];
           if (v.myShare > 0) txIds.push(saveTx({ type: 'expense', amount: v.myShare, walletId, categoryId, payee: title, note: `ส่วนของเรา (หาร)`, date, splitId: id }).id);
@@ -1533,116 +1494,6 @@ function editBudgets() {
         });
         close();
         toast('บันทึกงบแล้ว');
-      };
-    },
-  });
-}
-
-// แก้หรือเพิ่มหมวด (c ไม่มี id = หมวดใหม่ของประเภท c.type)
-function editCategory(c, after) {
-  const isNew = !c.id;
-  const color = c.color || COLORS[L.categories().length % COLORS.length];
-  openSheet({
-    title: isNew ? `เพิ่มหมวด${c.type === 'income' ? 'รายรับ' : 'รายจ่าย'}` : 'แก้ไขหมวด',
-    body: `<form class="form" novalidate>
-      <label class="field"><span>ชื่อหมวด</span><input name="name" value="${esc(c.name || '')}" maxlength="40" autofocus></label>
-      <div class="field"><span>สี</span>${colorPicker(COLORS, color)}</div>
-      <div class="sheet-actions">
-        ${isNew ? '' : `<button type="button" class="btn btn-danger-ghost" data-delete>${icon('trash', 18)} ลบ</button>`}
-        <button class="btn btn-primary grow">บันทึก</button>
-      </div>
-    </form>`,
-    onMount(sheet, close) {
-      const form = sheet.querySelector('form');
-      form.onsubmit = (e) => {
-        e.preventDefault();
-        const name = form.elements.name.value.trim();
-        if (!name) return form.elements.name.focus();
-        if (L.categories(c.type).some((x) => x.id !== c.id && x.name.trim().toLowerCase() === name.toLowerCase())) return toast('มีหมวดชื่อนี้อยู่แล้ว');
-        store.put('categories', {
-          budget: 0,
-          ...c,
-          name,
-          color: form.elements.color.value,
-          order: c.order ?? L.categories().length,
-        });
-        close();
-        after?.();
-      };
-      sheet.querySelector('[data-delete]')?.addEventListener('click', async () => {
-        if (!(await confirmBox(`ลบหมวด "${c.name}"? รายการเดิมในหมวดนี้จะแสดงเป็น "ไม่มีหมวด"`, { ok: 'ลบ', danger: true }))) return;
-        store.remove('categories', c.id);
-        close();
-        after?.();
-      });
-    },
-  });
-}
-
-function editGoal(g) {
-  const isNew = !g;
-  g ??= { name: '', target: '', saved: 0, deadline: '', color: COLORS[store.all('goals').length % COLORS.length] };
-  openSheet({
-    title: isNew ? 'ตั้งเป้าออม' : 'แก้ไขเป้าออม',
-    body: `<form class="form" novalidate>
-      <label class="field"><span>ชื่อเป้าหมาย</span><input name="name" value="${esc(g.name)}" placeholder="เช่น เงินสำรองฉุกเฉิน, เที่ยวญี่ปุ่น" maxlength="60" autofocus></label>
-      <div class="field-row">
-        <label class="field"><span>เป้าหมาย (บาท)</span><input name="target" inputmode="decimal" value="${g.target}" placeholder="0"></label>
-        <label class="field"><span>ออมแล้ว (บาท)</span><input name="saved" inputmode="decimal" value="${g.saved || ''}" placeholder="0"></label>
-      </div>
-      <label class="field"><span>อยากถึงเป้าภายในเดือน (ถ้ามี)</span><input name="deadline" type="month" value="${g.deadline || ''}"></label>
-      <div class="field"><span>สี</span>${colorPicker(COLORS, g.color)}</div>
-      <div class="sheet-actions">
-        ${isNew ? '' : `<button type="button" class="btn btn-danger-ghost" data-delete>${icon('trash', 18)} ลบ</button>`}
-        <button class="btn btn-primary grow">บันทึก</button>
-      </div>
-    </form>`,
-    onMount(sheet, close) {
-      const form = sheet.querySelector('form');
-      form.onsubmit = (e) => {
-        e.preventDefault();
-        const name = form.elements.name.value.trim();
-        const targetAmt = parseAmount(form.elements.target.value);
-        if (!name) return form.elements.name.focus();
-        if (!(targetAmt > 0)) return toast('ใส่จำนวนเงินเป้าหมายก่อน');
-        store.put('goals', {
-          ...g,
-          name,
-          target: targetAmt,
-          saved: parseAmount(form.elements.saved.value) || 0,
-          deadline: form.elements.deadline.value,
-          color: form.elements.color.value,
-          createdAt: g.createdAt || Date.now(),
-        });
-        close();
-      };
-      sheet.querySelector('[data-delete]')?.addEventListener('click', async () => {
-        if (!(await confirmBox(`ลบเป้าหมาย "${g.name}"?`, { ok: 'ลบ', danger: true }))) return;
-        store.remove('goals', g.id);
-        close();
-      });
-    },
-  });
-}
-
-export function addToGoal(g) {
-  openSheet({
-    title: `ออมเพิ่ม: ${g.name}`,
-    body: `<form class="form" novalidate>
-      <label class="field amount-field"><span>จำนวนเงิน (บาท)</span><input name="amount" inputmode="decimal" placeholder="0" autofocus autocomplete="off"></label>
-      <p class="hint">ใส่ค่าติดลบได้ ถ้าถอนออกจากเป้านี้</p>
-      <div class="sheet-actions"><button class="btn btn-primary grow">บันทึก</button></div>
-    </form>`,
-    onMount(sheet, close) {
-      const form = sheet.querySelector('form');
-      form.onsubmit = (e) => {
-        e.preventDefault();
-        const amt = parseAmount(form.elements.amount.value);
-        if (!amt) return form.elements.amount.focus();
-        const cur = store.get('goals', g.id);
-        store.patch('goals', g.id, { saved: Math.max(0, Math.round(((cur.saved || 0) + amt) * 100) / 100) });
-        close();
-        toast(amt > 0 ? `ออมเพิ่ม ${money(amt)} แล้ว` : 'บันทึกแล้ว');
       };
     },
   });

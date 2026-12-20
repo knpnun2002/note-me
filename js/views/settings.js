@@ -64,7 +64,7 @@ export function render(root) {
         </select>
       </label>
       <p class="small muted">${s.lastBackupAt ? `สำรองล่าสุด ${fmtDateTime(s.lastBackupAt)}` : 'ยังไม่เคยสำรอง'} ·
-        ${connected ? 'สำรองไว้ในโฟลเดอร์ Note Me/backups ใน Google Drive' : 'ยังไม่เชื่อม Google จะเตือนให้ดาวน์โหลดไฟล์เมื่อถึงกำหนด'}</p>
+        ${connected ? 'สำรองไว้ในโฟลเดอร์ Note Me/สำรองข้อมูล ใน Google Drive' : 'ยังไม่เชื่อม Google จะเตือนให้ดาวน์โหลดไฟล์เมื่อถึงกำหนด'}</p>
       <div class="btn-grid">
         <button class="btn" data-act="backup-now" ${connected ? '' : 'disabled'}>${icon('cloud', 18)} สำรองตอนนี้</button>
         <button class="btn" data-act="restore-drive" ${connected ? '' : 'disabled'}>${icon('repeat', 18)} กู้คืนจาก Drive</button>

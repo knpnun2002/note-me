@@ -101,6 +101,10 @@ function ensureDefaults() {
       doc.categories[id] = { id, type, name, color, budget: 0, order: i, updatedAt: 0 };
     });
   }
+  // หมวด "ของใช้ในบ้าน" เพิ่มมาทีหลัง ใส่ให้ครั้งเดียว (ลบแล้วไม่กลับมา และไม่เพิ่มถ้ามีหมวดของใช้อยู่แล้ว)
+  if (!('c_goods' in doc.categories) && !Object.values(doc.categories).some((c) => !c.deleted && c.name?.includes('ของใช้'))) {
+    doc.categories.c_goods = { id: 'c_goods', type: 'expense', name: 'ของใช้ในบ้าน', color: '#0891b2', budget: 0, order: 4.5, updatedAt: 0 };
+  }
   if (!Object.keys(doc.projects).length) {
     DEFAULT_PROJECTS.forEach(([id, name, icon, color], i) => {
       doc.projects[id] = { id, name, icon, color, order: i, view: 'list', updatedAt: 0 };

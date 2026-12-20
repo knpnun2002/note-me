@@ -27,7 +27,7 @@ const route = () => {
 function renderNav() {
   const cur = route();
   nav.innerHTML = `
-    <div class="brand">Note Me <span class="sync-dot ${sync.status.state}" title="สถานะซิงค์"></span></div>
+    <div class="brand"><img src="icons/icon-192.png" alt=""> Note Me <span class="sync-dot ${sync.status.state}" title="สถานะซิงค์"></span></div>
     ${Object.entries(ROUTES)
       .map(
         ([k, r]) =>
@@ -39,6 +39,7 @@ function renderNav() {
 let lastRoute = null;
 function render() {
   const cur = route();
+  main.dataset.route = cur;
   ROUTES[cur].view.render(main);
   renderNav();
   if (cur !== lastRoute) {

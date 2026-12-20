@@ -317,7 +317,7 @@ function viewProjects() {
     }
 
     <button class="row card history-link" data-act="stats">
-      <span class="emoji-tile" style="--c:#16a37f">${icon('chart', 18)}</span>
+      <span class="emoji-tile" style="--c:var(--accent)">${icon('chart', 18)}</span>
       <span class="row-text"><span class="row-title">ความคืบหน้าและงานที่เสร็จแล้ว</span><span class="row-sub">เป้าต่อวัน สถิติ และประวัติย้อนหลัง</span></span>
       ${icon('right', 18)}
     </button>

@@ -3,7 +3,7 @@
 // สิทธิ์ drive.file = แอปเห็นเฉพาะไฟล์ที่แอปสร้างเอง
 
 import * as store from './store.js';
-import { GOOGLE_CLIENT_ID, DRIVE_FOLDER, DRIVE_BACKUP_FOLDER, DRIVE_DATA_FILE } from './config.js';
+import { GOOGLE_CLIENT_ID, DRIVE_FOLDER, DRIVE_DATA_FILE, DRIVE_SECTIONS } from './config.js';
 import { pad, debounce } from './utils.js';
 
 const SCOPE = 'https://www.googleapis.com/auth/drive.file';
@@ -104,7 +104,7 @@ export function disconnect() {
   const t = accessToken();
   if (t) fetch(`https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(t)}`, { method: 'POST' }).catch(() => {});
   for (const k of [LS.token, LS.account, LS.connected, LS.ids, LS.lastSync]) lsSet(k, null);
-  for (const k of Object.keys(subFolders)) delete subFolders[k];
+  forgetFolders();
   setStatus('off');
 }
 
@@ -166,47 +166,133 @@ const updateJson = (fileId, text) =>
 
 const downloadJson = async (fileId) => (await api('GET', `${DRIVE}/files/${fileId}?alt=media`, { raw: true })).json();
 
-// ---------- ไฟล์รูป (สลิป / หลักฐาน) ในโฟลเดอร์ Note Me/<sub> ----------
+// ---------- โฟลเดอร์ใน Drive ----------
+// Note Me/ข้อมูลหลัก · สำรองข้อมูล · สลิป/<เดือน> · หลักฐานเงินยืม · ของเก่า
 
-const subFolders = {};
-async function subFolder(name) {
-  if (subFolders[name]) return subFolders[name];
-  const { folder } = await driveIds();
-  subFolders[name] = (await findOne(name, folder, FOLDER_MIME)) || (await createFolder(name, folder));
-  return subFolders[name];
+const sendJson = (method, url, data) => api(method, url, { body: JSON.stringify(data), headers: { 'Content-Type': 'application/json' } });
+const rename = (id, name) => sendJson('PATCH', `${DRIVE}/files/${id}?fields=id`, { name });
+const move = (file, parentId) => {
+  const from = file.parents?.length ? `&removeParents=${file.parents.join(',')}` : '';
+  return sendJson('PATCH', `${DRIVE}/files/${file.id}?addParents=${parentId}${from}&fields=id`, {});
+};
+
+// เก็บเป็น promise กันสร้างโฟลเดอร์ซ้ำตอนมีหลายงานขอพร้อมกัน
+const folderCache = {};
+function forgetFolders() {
+  for (const k of Object.keys(folderCache)) delete folderCache[k];
 }
 
-export async function uploadBlob(blob, name, sub = 'slips') {
-  const parent = await subFolder(sub);
-  const boundary = `nm${Math.random().toString(36).slice(2)}`;
-  const meta = JSON.stringify({ name, parents: [parent] });
-  const body = new Blob([
-    `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${meta}\r\n--${boundary}\r\nContent-Type: ${blob.type || 'application/octet-stream'}\r\n\r\n`,
-    blob,
-    `\r\n--${boundary}--`,
-  ]);
-  const res = await api('POST', `${UPLOAD}/files?uploadType=multipart&fields=id`, {
-    body,
-    headers: { 'Content-Type': `multipart/related; boundary=${boundary}` },
+function childFolder(parentId, name, legacy) {
+  const key = `${parentId}/${name}`;
+  folderCache[key] ??= (async () => {
+    let id = await findOne(name, parentId, FOLDER_MIME);
+    if (!id && legacy) {
+      id = await findOne(legacy, parentId, FOLDER_MIME);
+      if (id) await rename(id, name);
+    }
+    return id || createFolder(name, parentId);
+  })().catch((e) => {
+    delete folderCache[key];
+    throw e;
   });
-  return res.id;
+  return folderCache[key];
 }
 
-export const downloadBlob = async (fileId) => (await api('GET', `${DRIVE}/files/${fileId}?alt=media`, { raw: true })).blob();
+const section = (rootId, key) => childFolder(rootId, DRIVE_SECTIONS[key].name, DRIVE_SECTIONS[key].legacy);
 
-// งานที่ต้องทำหลังซิงค์สำเร็จ (เช่น อัปโหลดรูปสลิปที่ค้างไว้ตอนออฟไลน์)
-export const afterSync = new Set();
+// สิทธิ์ drive.file ทำให้รายการนี้มีเฉพาะไฟล์ที่แอปสร้างเอง
+async function listAll() {
+  const out = [];
+  let page = '';
+  do {
+    const res = await api(
+      'GET',
+      `${DRIVE}/files?q=${encodeURIComponent('trashed=false')}&spaces=drive&pageSize=1000&fields=nextPageToken,files(id,name,mimeType,parents,modifiedTime)${page ? `&pageToken=${page}` : ''}`
+    );
+    out.push(...res.files);
+    page = res.nextPageToken;
+  } while (page);
+  return out;
+}
+
+// จัดไฟล์เก่าของแอปให้เข้าโฟลเดอร์ของมัน ย้ายอย่างเดียว ไม่ลบอะไร คืน id ของไฟล์ข้อมูลหลัก
+async function tidy(root, dataDir, backups) {
+  const all = await listAll();
+  const files = all.filter((f) => f.mimeType !== FOLDER_MIME);
+  const folders = all.filter((f) => f.mimeType === FOLDER_MIME);
+  const isIn = (f, dir) => !!f.parents?.includes(dir);
+  // ย้ายไม่ได้บางไฟล์ไม่ควรทำให้ซิงค์ล้มทั้งหมด (ปัญหาเน็ตหรือล็อกอินยังโยนต่อ)
+  const tryMove = async (f, dir) => {
+    if (isIn(f, dir)) return;
+    try {
+      await move(f, dir);
+    } catch (e) {
+      if (!e.status) throw e;
+      console.warn('move', f.name, e);
+    }
+  };
+
+  // ไฟล์ข้อมูลหลัก ถ้ามีหลายไฟล์ให้รวมข้อมูลก่อน แล้วเก็บตัวที่เกินไว้ใน "ของเก่า"
+  const datas = files
+    .filter((f) => f.name === DRIVE_DATA_FILE && !folders.some((d) => d.name === DRIVE_SECTIONS.old.name && isIn(f, d.id)))
+    .sort((a, b) => isIn(b, dataDir) - isIn(a, dataDir) || b.modifiedTime.localeCompare(a.modifiedTime));
+  const [main, ...extra] = datas;
+  if (main) await tryMove(main, dataDir);
+  for (const f of extra) {
+    const doc = await downloadJson(f.id).catch(() => null);
+    if (doc && store.isValidDoc(doc)) store.mergeRemote(doc);
+    await tryMove(f, await section(root, 'old'));
+  }
+
+  for (const f of files.filter((x) => /^noteme-backup-.*\.json$/.test(x.name))) await tryMove(f, backups);
+
+  // สลิปแยกโฟลเดอร์ตามเดือน, หลักฐานเงินยืมรวมที่เดียว
+  const hasFolder = (name) => folders.some((d) => d.name === name && isIn(d, root));
+  if (hasFolder(DRIVE_SECTIONS.slips.legacy)) await section(root, 'slips');
+  if (hasFolder(DRIVE_SECTIONS.loans.legacy)) await section(root, 'loans');
+  for (const f of files) {
+    const month = f.name.match(/^slip-(\d{4}-\d{2})-\d{2}-.*\.jpg$/)?.[1];
+    if (month) await tryMove(f, await childFolder(await section(root, 'slips'), month));
+  }
+  const loanFiles = new Set(store.all('loans').flatMap((l) => (l.attachments || []).map((a) => a.fileId).filter(Boolean)));
+  for (const f of files.filter((x) => loanFiles.has(x.id))) await tryMove(f, await section(root, 'loans'));
+
+  // โฟลเดอร์ซ้ำจากแบบเดิมที่ว่างแล้ว เก็บเข้า "ของเก่า" (ตัวที่ถูกเปลี่ยนชื่อไปใช้ต่อจะไม่ตรงชื่อเดิมแล้ว)
+  const oldNames = [DRIVE_FOLDER, ...Object.values(DRIVE_SECTIONS).map((x) => x.legacy).filter(Boolean)];
+  const stale = folders.filter((d) => d.id !== root && oldNames.includes(d.name));
+  if (stale.length) {
+    const after = await listAll();
+    // ทำโฟลเดอร์ Note Me ซ้ำเป็นลำดับสุดท้าย จะได้ว่างแล้วหลังย้ายโฟลเดอร์ย่อยข้างในออก
+    for (const d of stale.sort((a, b) => (a.name === DRIVE_FOLDER) - (b.name === DRIVE_FOLDER))) {
+      const now = after.find((f) => f.id === d.id);
+      if (!now || !oldNames.includes(now.name) || after.some((f) => isIn(f, d.id))) continue;
+      const old = await section(root, 'old');
+      await tryMove(now, old);
+      now.parents = [old];
+    }
+  }
+  return main?.id || null;
+}
+
+const LAYOUT = 2; // เปลี่ยนเลขนี้เมื่อจัดโครงโฟลเดอร์ใหม่ ทุกเครื่องจะจัดให้อีกรอบ
+let setupJob = null;
+
+async function setupDrive() {
+  const folder = (await findOne(DRIVE_FOLDER, null, FOLDER_MIME)) || (await createFolder(DRIVE_FOLDER));
+  const dataDir = await section(folder, 'data');
+  const backups = await section(folder, 'backups');
+  const data = await tidy(folder, dataDir, backups);
+  const ids = { layout: LAYOUT, folder, dataDir, backups, data };
+  lsSet(LS.ids, ids);
+  return ids;
+}
 
 // หา/สร้างโฟลเดอร์ของแอป เก็บ id ไว้ ถ้าผู้ใช้ลบโฟลเดอร์ทิ้ง (404) จะหาใหม่
 async function driveIds() {
-  let ids = lsGet(LS.ids);
-  if (ids?.folder && ids?.backups) return ids;
-  const folder = (await findOne(DRIVE_FOLDER, null, FOLDER_MIME)) || (await createFolder(DRIVE_FOLDER));
-  const backups = (await findOne(DRIVE_BACKUP_FOLDER, folder, FOLDER_MIME)) || (await createFolder(DRIVE_BACKUP_FOLDER, folder));
-  const data = await findOne(DRIVE_DATA_FILE, folder);
-  ids = { folder, backups, data };
-  lsSet(LS.ids, ids);
-  return ids;
+  const ids = lsGet(LS.ids);
+  if (ids?.layout === LAYOUT) return ids;
+  setupJob ??= setupDrive().finally(() => (setupJob = null));
+  return setupJob;
 }
 
 async function withIds(fn) {
@@ -215,9 +301,36 @@ async function withIds(fn) {
   } catch (e) {
     if (e.status !== 404) throw e;
     lsSet(LS.ids, null);
+    forgetFolders();
     return fn(await driveIds());
   }
 }
+
+// ---------- ไฟล์รูป (สลิป / หลักฐาน) ----------
+
+export async function uploadBlob(blob, name, sub = 'slips', month = '') {
+  return withIds(async ({ folder }) => {
+    let parent = await section(folder, sub);
+    if (month) parent = await childFolder(parent, month);
+    const boundary = `nm${Math.random().toString(36).slice(2)}`;
+    const meta = JSON.stringify({ name, parents: [parent] });
+    const body = new Blob([
+      `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${meta}\r\n--${boundary}\r\nContent-Type: ${blob.type || 'application/octet-stream'}\r\n\r\n`,
+      blob,
+      `\r\n--${boundary}--`,
+    ]);
+    const res = await api('POST', `${UPLOAD}/files?uploadType=multipart&fields=id`, {
+      body,
+      headers: { 'Content-Type': `multipart/related; boundary=${boundary}` },
+    });
+    return res.id;
+  });
+}
+
+export const downloadBlob = async (fileId) => (await api('GET', `${DRIVE}/files/${fileId}?alt=media`, { raw: true })).blob();
+
+// งานที่ต้องทำหลังซิงค์สำเร็จ (เช่น อัปโหลดรูปสลิปที่ค้างไว้ตอนออฟไลน์)
+export const afterSync = new Set();
 
 async function loadAccount() {
   if (account()) return;
@@ -248,7 +361,7 @@ export async function sync() {
         if (store.isValidDoc(remote)) store.mergeRemote(remote);
         if (store.signature(store.getDoc()) !== store.signature(remote)) await updateJson(ids.data, store.exportJson());
       } else {
-        ids.data = await createJson(DRIVE_DATA_FILE, ids.folder, store.exportJson());
+        ids.data = await createJson(DRIVE_DATA_FILE, ids.dataDir, store.exportJson());
         lsSet(LS.ids, ids);
       }
     });

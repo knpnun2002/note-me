@@ -33,6 +33,8 @@ const PATHS = {
   scan: '<path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M4 12h16"/>',
   download: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
   upload: '<path d="M12 15V4M7 9l5-5 5 5M5 20h14"/>',
+  camera: '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
+  receipt: '<path d="M6 3h12v18l-2-1.5-2 1.5-2-1.5-2 1.5-2-1.5-2 1.5z"/><path d="M9 8h6M9 12h6"/>',
 };
 
 export function icon(name, size = 20) {
@@ -142,8 +144,26 @@ export function ring(ratio, color = 'var(--accent)', caption = '') {
   </svg>`;
 }
 
+// หัวข้อการ์ดแบบมีไอคอนในกรอบสีน้ำเงิน
+export function secTitle(iconName, title, right = '') {
+  return `<div class="sec-title"><span class="sec-ic">${icon(iconName, 16)}</span><span>${esc(title)}</span>${right ? `<span class="sec-right">${right}</span>` : ''}</div>`;
+}
+
+// วงแหวนความคืบหน้าที่มีไอคอนตรงกลาง (ใช้กับการ์ดสรุปหน้าหลัก)
+export function ringIcon(ratio, color, iconName) {
+  const c = 2 * Math.PI * 18;
+  const len = Math.max(0, Math.min(1, ratio || 0)) * c;
+  return `<span class="ring-ic" style="--c:${color}">
+    <svg viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="18" class="track"/>
+      ${len > 0 ? `<circle cx="22" cy="22" r="18" class="arc" stroke-dasharray="${len.toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 22 22)"/>` : ''}</svg>
+    ${icon(iconName, 16)}
+  </span>`;
+}
+
 export function colorPicker(colors, selected, name = 'color') {
-  return `<div class="color-pick">${colors
+  // สีเดิมของรายการอาจไม่อยู่ในชุดสี ต้องใส่ไว้ด้วย ไม่งั้นกดบันทึกแล้วสีหาย
+  const list = selected && !colors.includes(selected) ? [selected, ...colors] : colors;
+  return `<div class="color-pick">${list
     .map(
       (c) =>
         `<label style="--c:${c}"><input type="radio" name="${name}" value="${c}" ${c === selected ? 'checked' : ''}><span></span></label>`

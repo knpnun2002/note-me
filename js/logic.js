@@ -262,6 +262,31 @@ export function monthTransactions(mk) {
 // โอนระหว่างกระเป๋า และเงินยืม/หารที่ออกให้คนอื่น ไม่นับเป็นรายรับรายจ่ายจริง
 export const isSpendingTx = (t) => t.type !== 'transfer' && !t.excluded;
 
+// แบ่งรายการตามหมวดของของในบิล ผลรวมทุกส่วนเท่ากับยอดรายการเสมอ
+// ของรวมน้อยกว่ายอดบิล: ส่วนที่เหลือนับเป็นหมวดหลักของรายการ
+// ของรวมมากกว่ายอดบิล: ถือเป็นส่วนลด เฉลี่ยให้ทุกชิ้นตามราคา
+export function txParts(t) {
+  const items = t.type === 'expense' ? (t.items || []).filter((i) => i.amount > 0) : [];
+  if (!items.length) return [{ categoryId: t.categoryId, amount: t.amount, name: '' }];
+  const total = Math.round(t.amount * 100);
+  const cents = items.map((i) => Math.round(i.amount * 100));
+  const sum = cents.reduce((a, b) => a + b, 0);
+  let share = cents;
+  if (sum > total) {
+    const exact = cents.map((c) => (c * total) / sum);
+    share = exact.map(Math.floor);
+    const order = exact.map((v, i) => [v - share[i], i]).sort((a, b) => b[0] - a[0] || a[1] - b[1]);
+    const left = total - share.reduce((a, b) => a + b, 0);
+    for (let k = 0; k < left; k++) share[order[k % order.length][1]]++;
+  }
+  const parts = items.map((i, n) => ({ categoryId: i.categoryId || t.categoryId, amount: share[n] / 100, name: i.name || '' }));
+  if (sum < total) parts.push({ categoryId: t.categoryId, amount: (total - sum) / 100, name: '', rest: true });
+  return parts;
+}
+
+// หมวดที่ถูกลบไปแล้วรวมเป็น '' (ไม่มีหมวด)
+export const catKey = (id) => (id && store.get('categories', id) ? id : '');
+
 export function monthSummary(mk) {
   let income = 0;
   let expense = 0;
@@ -271,7 +296,10 @@ export function monthSummary(mk) {
     if (t.type === 'income') income += t.amount;
     else {
       expense += t.amount;
-      byCat.set(t.categoryId, (byCat.get(t.categoryId) || 0) + t.amount);
+      for (const p of txParts(t)) {
+        const key = catKey(p.categoryId);
+        byCat.set(key, Math.round(((byCat.get(key) || 0) + p.amount) * 100) / 100);
+      }
     }
   }
   // เทียบงบกับรายจ่ายเฉพาะหมวดที่ตั้งงบไว้

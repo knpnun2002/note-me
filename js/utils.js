@@ -107,4 +107,4 @@ export function debounce(fn, ms) {
 export const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
 
 // สีสดใสสำหรับกิจวัตร เป้าออม และหมวดหมู่
-export const COLORS = ['#16a37f', '#3b82f6', '#8b5cf6', '#ec4899', '#f97316', '#eab308', '#14b8a6', '#ef4444', '#64748b'];
+export const COLORS = ['#2563eb', '#10b981', '#8b5cf6', '#ec4899', '#f97316', '#eab308', '#0ea5e9', '#ef4444', '#64748b'];
