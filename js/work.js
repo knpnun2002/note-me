@@ -8,6 +8,9 @@
 // program: { name, kind (ดู KINDS), icon, does, where, steps, issues, mine, stub (สร้างจากการพิมพ์ชื่อ ยังไม่ได้กรอก),
 //            links: [{ to, label (ข้อมูลอะไร), part (ส่วนไหนของต้นทาง), how (มายังไง), when (บ่อยแค่ไหน) }] }
 //   เส้นเชื่อมเก็บไว้ที่ฝั่งต้นทางเสมอ "รับข้อมูลจาก" คือเส้นของตัวอื่นที่ชี้มาหาตัวนี้
+//   stepList: [{ text, to }] วิธีใช้ทีละข้อ ข้อที่พาไปอีกโปรแกรมมี to = id ปลายทาง
+//   steps: ข้อความของวิธีใช้ (เขียนจาก stepList ให้เวอร์ชันเก่ายังอ่านได้) stepsAt: steps ตอนบันทึก stepList
+//   ถ้า steps ไม่ตรง stepsAt แปลว่าเครื่องที่ยังเป็นเวอร์ชันเก่าแก้ไว้ ใช้ข้อความนั้นแยกเป็นข้อใหม่
 // งานประจำวันคือกิจวัตรที่ work = true (programId = การ์ดวิธีทำที่ผูกไว้)
 
 import * as store from './store.js';
@@ -393,12 +396,66 @@ export const findProgram = (name, except) => (norm(name) && programs().find((p) 
 export const incoming = (id) => programs().flatMap((o) => (o.id === id ? [] : (o.links || []).filter((l) => l.to === id).map((l) => ({ ...l, node: o }))));
 export const outgoing = (p) => (p.links || []).map((l) => ({ ...l, node: store.get('programs', l.to) })).filter((l) => l.node && l.to !== p.id);
 
+// ---------- วิธีใช้ทีละข้อ ----------
+
+// ข้อความวิธีใช้เดิม (หรือที่เวอร์ชันเก่าแก้) แยกเป็นข้อตามบรรทัด "… → ชื่อ" ท้ายบรรทัดคือข้อที่พาไปอีกโปรแกรม
+export function parseSteps(text) {
+  return String(text || '')
+    .split(/\r?\n/)
+    .map((line) => line.replace(/^\s*(\d+\s*[.)]|[-•*])\s*/, '').trim())
+    .filter(Boolean)
+    .map((line) => {
+      const m = line.match(/^(.*?)\s*→\s*([^→]+)$/);
+      const to = m && findProgram(m[2]);
+      return to ? { text: m[1].trim(), to: to.id } : { text: line, to: '' };
+    });
+}
+
+export const stepsOf = (p) => (Array.isArray(p?.stepList) && (p.steps || '') === (p.stepsAt || '') ? p.stepList : parseSteps(p?.steps));
+
+export const stepsText = (list) =>
+  list
+    .map((s, i) => {
+      const to = s.to && store.get('programs', s.to);
+      return `${i + 1}. ${s.text}${to ? ` → ${to.name}` : ''}`.trim();
+    })
+    .join('\n');
+
+// ขั้นตอนของตัวอื่นที่พาเข้ามาที่ตัวนี้ { n (ข้อที่), text, node }
+export const stepsInto = (id) =>
+  programs().flatMap((o) => (o.id === id ? [] : stepsOf(o).map((s, i) => ({ ...s, n: i + 1, node: o })).filter((s) => s.to === id)));
+
+// ขั้นตอนของตัวนี้ที่พาไปตัวอื่น
+export const stepsOut = (p) => stepsOf(p).map((s, i) => ({ ...s, n: i + 1, node: s.to && s.to !== p.id ? store.get('programs', s.to) : null })).filter((s) => s.node);
+
+const withSteps = (rec, list) => {
+  const steps = stepsText(list);
+  return { ...rec, stepList: list, steps, stepsAt: steps };
+};
+
+// ลบการ์ด: เอาเส้นเชื่อมและข้อที่พามาหาตัวนี้ออก งานประจำที่ผูกไว้ไม่ผูกต่อ
+export function deleteProgram(id) {
+  store.batch(() => {
+    for (const o of store.all('programs')) {
+      if (o.id === id) continue;
+      const fields = {};
+      if (o.links?.some((l) => l.to === id)) fields.links = o.links.filter((l) => l.to !== id);
+      const list = stepsOf(o);
+      if (list.some((s) => s.to === id)) Object.assign(fields, withSteps({}, list.map((s) => (s.to === id ? { ...s, to: '' } : s))));
+      if (Object.keys(fields).length) store.patch('programs', o.id, fields);
+    }
+    for (const h of routines()) if (h.programId === id) store.patch('habits', h.id, { programId: '' });
+    store.remove('programs', id);
+  });
+}
+
 const DETAIL = ['label', 'part', 'how', 'when'];
 const detail = (r) => Object.fromEntries(DETAIL.map((k) => [k, String(r[k] || '').trim()]).filter(([, v]) => v));
 
 // บันทึกการ์ดพร้อมเส้นเชื่อมทั้งสองฝั่ง ชื่อที่พิมพ์แล้วยังไม่มีในแอปจะได้การ์ดเปล่า (stub)
-// ins / outs: [{ name, kind, label, part, how, when }]  คืน { saved, created }
-export function saveProgram(rec, ins, outs) {
+// ins / outs: [{ name, kind, label, part, how, when }]  steps: [{ text, name, kind }] (name = ข้อนี้พาไปที่ไหน)
+// คืน { saved, created }
+export function saveProgram(rec, ins, outs, steps = null) {
   const id = rec.id || uid();
   let saved;
   let created = 0;
@@ -413,7 +470,8 @@ export function saveProgram(rec, ins, outs) {
       return store.put('programs', { name, kind, icon: KINDS[kind].icon, does: '', where: '', steps: '', issues: '', mine: false, links: [], stub: true, createdAt: Date.now() }).id;
     };
     const links = outs.map((r) => ({ to: idOf(r), ...detail(r) })).filter((l) => l.to);
-    saved = store.put('programs', { ...rec, id, links });
+    const list = steps && steps.map((r) => ({ text: String(r.text || '').trim(), to: (r.name && idOf(r)) || '' })).filter((s) => s.text || s.to);
+    saved = store.put('programs', list ? withSteps({ ...rec, id, links }, list) : { ...rec, id, links });
     const want = new Map();
     for (const r of ins) {
       const from = idOf(r);
@@ -431,10 +489,12 @@ export function saveProgram(rec, ins, outs) {
 
 // ---------- แผนผังโปรแกรม ----------
 
-// จัดชั้น: โปรแกรมที่ไม่มีใครส่งข้อมูลให้อยู่บนสุด ตัวที่รับต่ออยู่ชั้นล่างลงไป (วงกลับมาหาตัวเองไม่นับ)
-export function mapLayers(list) {
+// จัดชั้น: ตัวที่ไม่มีเส้นชี้เข้าอยู่บนสุด ตัวที่รับต่ออยู่ชั้นล่างลงไป (วงกลับมาหาตัวเองไม่นับ)
+// edges: [{ from, to }] ทั้งเส้นส่งข้อมูลและข้อที่พาไปอีกโปรแกรม
+export function mapLayers(list, edges) {
   const ids = new Set(list.map((p) => p.id));
-  const next = new Map(list.map((p) => [p.id, (p.links || []).map((l) => l.to).filter((id) => ids.has(id) && id !== p.id)]));
+  const next = new Map(list.map((p) => [p.id, []]));
+  for (const e of edges) if (ids.has(e.from) && ids.has(e.to) && e.from !== e.to && !next.get(e.from).includes(e.to)) next.get(e.from).push(e.to);
   const state = new Map();
   const back = new Set();
   const order = [];

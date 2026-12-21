@@ -44,7 +44,7 @@ export function programsTab() {
       : `<h3 class="section-label">โปรแกรมทั้งหมด</h3><div class="list card">${list.map(row).join('') || emptyState('ยังไม่มีโปรแกรม กด + เพื่อเพิ่มตัวแรก')}</div>`;
   const map = programMap(list);
   return `
-    ${map ? `<h3 class="section-label">แผนผังการเชื่อมต่อ</h3><div class="card map-card">${map}</div><p class="hint center">ลูกศรชี้จากที่มาข้อมูลไปตัวที่รับต่อ แตะกล่องเพื่อดูรายละเอียด</p>` : ''}
+    ${map ? `<h3 class="section-label">แผนผังการเชื่อมต่อ</h3><div class="card map-card">${map}</div><p class="hint center">ลูกศรทึบชี้จากที่มาข้อมูลไปตัวที่รับต่อ ลูกศรประคือข้อในวิธีใช้ที่พาไปอีกโปรแกรม แตะกล่องเพื่อดูรายละเอียด</p>` : ''}
     ${sections}
     ${privacyHint}`;
 }
@@ -54,10 +54,22 @@ export function programsTab() {
 const BOX = { w: 148, h: 46, gx: 18, gy: 58 };
 
 function programMap(list) {
-  const linked = new Set(list.flatMap((p) => (p.links || []).filter((l) => l.to !== p.id && store.get('programs', l.to)).flatMap((l) => [p.id, l.to])));
+  // เส้นส่งข้อมูล (ทึบ) และข้อในวิธีใช้ที่พาไปอีกโปรแกรม (ประสีส้ม) คู่เดียวกันหลายเส้นรวมเป็นเส้นเดียว
+  const pairs = new Map();
+  const add = (type, from, to, text) => {
+    if (from === to || !store.get('programs', to)) return;
+    const k = `${type}:${from}>${to}`;
+    if (!pairs.has(k)) pairs.set(k, { type, from, to, labels: [] });
+    if (text) pairs.get(k).labels.push(text);
+  };
+  for (const p of list) {
+    for (const l of p.links || []) add('data', p.id, l.to, l.label);
+    for (const s of W.stepsOut(p)) add('step', p.id, s.to, `ข้อ ${s.n}${s.text ? ` ${s.text}` : ''}`);
+  }
+  const linked = new Set([...pairs.values()].flatMap((e) => [e.from, e.to]));
   const nodes = list.filter((p) => linked.has(p.id));
   if (!nodes.length) return '';
-  const layers = W.mapLayers(nodes);
+  const layers = W.mapLayers(nodes, [...pairs.values()]);
   const cols = Math.max(2, ...layers.map((l) => l.length));
   // เว้นขอบซ้ายขวาไว้ให้เส้นที่ต้องอ้อมกล่อง
   const side = 58;
@@ -70,16 +82,6 @@ function programMap(list) {
   });
   const rowOf = new Map(layers.flatMap((ids, row) => ids.map((id) => [id, row])));
   const cut = (s, n) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
-  // หลายเส้นระหว่างคู่เดียวกัน วาดเส้นเดียว ชื่อข้อมูลต่อกัน
-  const pairs = new Map();
-  for (const p of nodes) {
-    for (const l of p.links || []) {
-      if (l.to === p.id || !pos.has(l.to)) continue;
-      const k = `${p.id}>${l.to}`;
-      if (!pairs.has(k)) pairs.set(k, { from: p.id, to: l.to, labels: [] });
-      if (l.label) pairs.get(k).labels.push(l.label);
-    }
-  }
   let lines = '';
   let labels = '';
   for (const e of pairs.values()) {
@@ -88,8 +90,10 @@ function programMap(list) {
     let d;
     let mx;
     let my;
-    const ax = a.x + BOX.w / 2;
-    const bx = b.x + BOX.w / 2;
+    // มีทั้งเส้นส่งข้อมูลและข้อที่พาไประหว่างคู่เดียวกัน ขยับเส้นประออกไม่ให้ทับกัน
+    const shift = e.type === 'step' && (pairs.has(`data:${e.from}>${e.to}`) || pairs.has(`data:${e.to}>${e.from}`)) ? 14 : 0;
+    const ax = a.x + BOX.w / 2 + shift;
+    const bx = b.x + BOX.w / 2 + shift;
     const span = rowOf.get(e.to) - rowOf.get(e.from);
     if (span === 1) {
       const y1 = a.y + BOX.h;
@@ -111,7 +115,7 @@ function programMap(list) {
       d = `M${x1} ${y1}Q${out} ${y1} ${out} ${y1 + turn}L${out} ${y2 - turn}Q${out} ${y2} ${x2} ${y2}`;
       [mx, my] = [out, (y1 + y2) / 2];
     }
-    lines += `<path d="${d}" class="map-line" marker-end="url(#arrow)"/>`;
+    lines += `<path d="${d}" class="map-line ${e.type}" marker-end="url(#arrow-${e.type})"/>`;
     if (e.labels.length) labels += `<text x="${mx}" y="${my + 4}" text-anchor="middle" class="map-label">${esc(cut(e.labels.join(', '), 18))}</text>`;
   }
   const boxes = nodes
@@ -123,12 +127,15 @@ function programMap(list) {
     })
     .join('');
   const kinds = Object.keys(W.KINDS).filter((k) => nodes.some((p) => W.kindOf(p) === k));
+  const types = new Set([...pairs.values()].map((e) => e.type));
   const legend =
-    kinds.length > 1 || nodes.some((p) => p.stub)
-      ? `<div class="map-legend">${kinds.map((k) => `<span class="mlg kind-${k}">${W.KINDS[k].icon} ${W.KINDS[k].name}</span>`).join('')}${nodes.some((p) => p.stub) ? '<span class="mlg stub">กรอบประ = ยังไม่ได้กรอก</span>' : ''}</div>`
+    kinds.length > 1 || nodes.some((p) => p.stub) || types.has('step')
+      ? `<div class="map-legend">${kinds.map((k) => `<span class="mlg kind-${k}">${W.KINDS[k].icon} ${W.KINDS[k].name}</span>`).join('')}${nodes.some((p) => p.stub) ? '<span class="mlg stub">กรอบประ = ยังไม่ได้กรอก</span>' : ''}${
+          types.has('step') ? `${types.has('data') ? '<span class="mlg line-data">━ ส่งข้อมูล</span>' : ''}<span class="mlg line-step">┅ ขั้นตอนที่พาไป</span>` : ''
+        }</div>`
       : '';
   return `<svg viewBox="0 0 ${width} ${height}" style="min-width:${Math.min(width, Math.max(300, width * 0.85))}px;max-width:${width * 1.3}px">
-    <defs><marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 8 4 0 8z" class="map-head"/></marker></defs>
+    <defs>${['data', 'step'].map((t) => `<marker id="arrow-${t}" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 8 4 0 8z" class="map-head ${t}"/></marker>`).join('')}</defs>
     ${lines}${boxes}${labels}</svg>${legend}`;
 }
 
@@ -141,6 +148,16 @@ export function openProgram(id) {
   const ins = W.incoming(id);
   const outs = W.outgoing(p);
   const jobs = W.routines().filter((h) => h.programId === id);
+  const steps = W.stepsOf(p);
+  const cameFrom = W.stepsInto(id);
+  const stepsView = steps.length
+    ? `<div class="fact"><span>${esc(label(kind, 'steps'))}</span><ol class="steps-view">${steps
+        .map((s) => {
+          const go = s.to && s.to !== id && store.get('programs', s.to);
+          return `<li><span>${esc(s.text)}</span>${go ? ` <button class="step-go" data-open="${go.id}">→ ${esc(W.nodeIcon(go))} ${esc(go.name)}</button>` : ''}</li>`;
+        })
+        .join('')}</ol></div>`
+    : '';
   const linkList = (title, list, dir) =>
     list.length
       ? `<div class="field"><span>${title}</span><div class="list card">${list
@@ -156,9 +173,16 @@ export function openProgram(id) {
     title: `${W.nodeIcon(p)} ${p.name}`,
     body: `<div class="form">
       <p class="hint top">${esc(W.KINDS[kind].name)}${p.mine ? ' · ฉันทำ / ดูแลเอง' : ''}${p.stub ? ' · ยังไม่ได้กรอก สร้างจากการพิมพ์ชื่อตอนเชื่อมต่อ' : ''}</p>
-      ${factRows([[label(kind, 'does'), p.does], [label(kind, 'where'), p.where], [label(kind, 'steps'), p.steps], ['ปัญหาที่เคยเจอและวิธีแก้', p.issues]])}
+      ${factRows([[label(kind, 'does'), p.does], [label(kind, 'where'), p.where]])}${stepsView}${factRows([['ปัญหาที่เคยเจอและวิธีแก้', p.issues]])}
+      ${
+        cameFrom.length
+          ? `<div class="field"><span>เข้ามาจากขั้นตอนของ</span><div class="list card">${cameFrom
+              .map((s) => `<button class="row" data-open="${s.node.id}"><span class="emoji-tile">${esc(W.nodeIcon(s.node))}</span><span class="row-text"><span class="row-title">${esc(s.node.name)}</span><span class="row-sub">${esc(`ข้อ ${s.n}${s.text ? ` · ${s.text}` : ''}`)}</span></span>${icon('right', 18)}</button>`)
+              .join('')}</div></div>`
+          : ''
+      }
       ${linkList('ที่มาข้อมูล (รับข้อมูลจาก)', ins, 'in')}${linkList('ส่งข้อมูลไปที่', outs, 'out')}
-      ${ins.length || outs.length ? '<p class="hint">แตะที่มาข้อมูลเพื่อไล่ย้อนไปต้นทางต่อ</p>' : '<p class="hint">ยังไม่ได้เชื่อมกับตัวอื่น กดแก้ไขเพื่อใส่ที่มาข้อมูลและปลายทาง</p>'}
+      ${ins.length || outs.length ? '<p class="hint">แตะที่มาข้อมูลเพื่อไล่ย้อนไปต้นทางต่อ</p>' : steps.some((s) => s.to) || cameFrom.length ? '' : '<p class="hint">ยังไม่ได้เชื่อมกับตัวอื่น กดแก้ไขเพื่อใส่ที่มาข้อมูลและปลายทาง</p>'}
       ${jobs.length ? `<p class="hint">ใช้ในงานประจำ: ${esc(jobs.map((h) => h.name).join(', '))}</p>` : ''}
       <div class="sheet-actions"><button class="btn btn-primary grow" data-edit>${icon('edit', 18)} ${p.stub ? 'กรอกรายละเอียด' : 'แก้ไข'}</button></div></div>`,
     onMount(sheet, close) {
@@ -193,6 +217,27 @@ function linkCard(dir, l = {}) {
   </div>`;
 }
 
+// ข้อในวิธีใช้ go = { name, icon } ปลายทางที่ข้อนี้พาไป
+function stepRow(s = {}) {
+  const go = s.to && store.get('programs', s.to);
+  return `<li class="step-row" data-step>
+    <span class="step-no"></span>
+    <textarea data-text rows="1" placeholder="ทำอะไร เช่น กด &quot;สั่งงานผลิต&quot;" aria-label="ขั้นตอน">${esc(s.text || '')}</textarea>
+    <div class="step-go-edit" ${go ? '' : 'hidden'}>
+      <div class="link-top"><span class="link-ic" data-ic>${esc(go ? W.nodeIcon(go) : '→')}</span>
+        <input data-go list="prog-names" value="${esc(go?.name || '')}" placeholder="ข้อนี้พาไปโปรแกรมไหน เช่น sku for media" maxlength="60" aria-label="ไปโปรแกรมไหน">
+        <button type="button" class="icon-btn sm" data-del-go aria-label="ไม่พาไปไหน">${icon('x', 16)}</button></div>
+      <label class="link-new" hidden><span>ยังไม่มีในแอป จะสร้างการ์ดใหม่เป็น</span><select data-kind>${kindOptions('program')}</select></label>
+    </div>
+    <div class="step-tools">
+      <button type="button" class="link link-plain" data-add-go ${go ? 'hidden' : ''}>+ ไปโปรแกรมอื่น</button>
+      <span class="grow"></span>
+      <button type="button" class="icon-btn sm" data-up aria-label="ย้ายขึ้น">${icon('up', 16)}</button>
+      <button type="button" class="icon-btn sm" data-down aria-label="ย้ายลง">${icon('down', 16)}</button>
+      <button type="button" class="icon-btn sm" data-del-step aria-label="ลบขั้นตอน">${icon('trash', 16)}</button>
+    </div></li>`;
+}
+
 export function editProgram(p) {
   const isNew = !p;
   p ??= { name: '', kind: 'program', icon: W.KINDS.program.icon, does: '', where: '', steps: '', issues: '', mine: false, links: [] };
@@ -209,7 +254,10 @@ export function editProgram(p) {
         <input name="name" value="${esc(p.name)}" maxlength="60" aria-label="ชื่อ" autofocus></div></div>
       <label class="field"><span data-l="does">${label(kind, 'does')}</span><textarea name="does" rows="2" placeholder="อธิบายสั้นๆ แบบที่เล่าให้คนใหม่ฟัง">${esc(p.does)}</textarea></label>
       <label class="field"><span data-l="where">${label(kind, 'where')}</span><input name="where" value="${esc(p.where)}"></label>
-      <label class="field"><span data-l="steps">${label(kind, 'steps')}</span><textarea name="steps" rows="4">${esc(p.steps)}</textarea></label>
+      <div class="field"><span data-l="steps">${label(kind, 'steps')}</span>
+        <ol class="step-edit" data-steps>${(W.stepsOf(p).length ? W.stepsOf(p) : [{}]).map(stepRow).join('')}</ol>
+        <button type="button" class="link link-plain" data-add-step>+ เพิ่มขั้นตอน</button>
+        <p class="hint">ข้อไหนกดแล้วไปอีกโปรแกรม กด "+ ไปโปรแกรมอื่น" ใต้ข้อนั้น</p></div>
       <label class="field"><span>ปัญหาที่เคยเจอและวิธีแก้</span><textarea name="issues" rows="3">${esc(p.issues)}</textarea></label>
       <div class="field"><span>ที่มาข้อมูล (รับข้อมูลจาก)</span>
         <div data-links="in">${ins.map((l) => linkCard('in', l)).join('')}</div>
@@ -238,20 +286,30 @@ export function editProgram(p) {
       };
       // ชื่อที่ยังไม่มี: โชว์ตัวเลือกชนิด และเดาชนิดจากชื่อ (จนกว่าจะเลือกเอง)
       const refresh = (card) => {
-        const name = card.querySelector('[data-name]').value.trim();
+        const name = card.querySelector('[data-name], [data-go]').value.trim();
         const found = W.findProgram(name, p.id);
         const self = name && name.toLowerCase() === f.name.value.trim().toLowerCase();
         const kindSel = card.querySelector('[data-kind]');
         if (!found && name && !self && !kindSel.dataset.touched) kindSel.value = W.guessKind(name);
         card.querySelector('.link-new').hidden = !name || !!found || self;
-        card.querySelector('[data-ic]').textContent = found ? W.nodeIcon(found) : W.KINDS[kindSel.value].icon;
+        card.querySelector('[data-ic]').textContent = found ? W.nodeIcon(found) : name ? W.KINDS[kindSel.value].icon : '→';
       };
+      const stepsBox = form.querySelector('[data-steps]');
+      const number = () => stepsBox.querySelectorAll('.step-no').forEach((el, i) => (el.textContent = `${i + 1}.`));
+      // ช่องขั้นตอนสูงตามข้อความ
+      const grow = (ta) => {
+        ta.style.height = 'auto';
+        ta.style.height = `${ta.scrollHeight + 2}px`;
+      };
+      number();
+      stepsBox.querySelectorAll('[data-text]').forEach(grow);
       form.addEventListener('input', (e) => {
-        const card = e.target.closest('[data-link]');
-        if (card && e.target.matches('[data-name]')) refresh(card);
+        if (e.target.matches('[data-text]')) return grow(e.target);
+        const card = e.target.closest('[data-link], .step-go-edit');
+        if (card && e.target.matches('[data-name], [data-go]')) refresh(card);
       });
       form.addEventListener('change', (e) => {
-        const card = e.target.closest('[data-link]');
+        const card = e.target.closest('[data-link], .step-go-edit');
         if (card && e.target.matches('[data-kind]')) {
           e.target.dataset.touched = '1';
           refresh(card);
@@ -264,6 +322,27 @@ export function editProgram(p) {
           box.insertAdjacentHTML('beforeend', linkCard(add));
           box.lastElementChild.querySelector('[data-name]').focus();
         } else if (e.target.closest('[data-del-link]')) e.target.closest('[data-link]').remove();
+        else if (e.target.closest('[data-add-step]')) {
+          stepsBox.insertAdjacentHTML('beforeend', stepRow());
+          number();
+          stepsBox.lastElementChild.querySelector('[data-text]').focus();
+        } else if (e.target.closest('[data-step] button')) {
+          const row = e.target.closest('[data-step]');
+          const b = e.target.closest('button');
+          if (b.matches('[data-add-go]')) {
+            row.querySelector('.step-go-edit').hidden = false;
+            b.hidden = true;
+            row.querySelector('[data-go]').focus();
+          } else if (b.matches('[data-del-go]')) {
+            row.querySelector('[data-go]').value = '';
+            refresh(row.querySelector('.step-go-edit'));
+            row.querySelector('.step-go-edit').hidden = true;
+            row.querySelector('[data-add-go]').hidden = false;
+          } else if (b.matches('[data-up]') && row.previousElementSibling) row.previousElementSibling.before(row);
+          else if (b.matches('[data-down]') && row.nextElementSibling) row.nextElementSibling.after(row);
+          else if (b.matches('[data-del-step]')) row.remove();
+          number();
+        }
         else if (e.target.closest('[data-more]')) {
           const card = e.target.closest('[data-link]');
           card.querySelector('.link-more').hidden = false;
@@ -288,20 +367,21 @@ export function editProgram(p) {
               when: c.querySelector('[data-when]').value,
             }))
             .filter((r) => r.name);
+        const steps = [...stepsBox.querySelectorAll('[data-step]')].map((r) => ({
+          text: r.querySelector('[data-text]').value,
+          name: r.querySelector('[data-go]').value.trim(),
+          kind: r.querySelector('[data-kind]').value,
+        }));
         const next = { ...((p.id && store.get('programs', p.id)) || p), name, kind: f.kind.value, icon: f.icon.value.trim() || W.KINDS[f.kind.value].icon, mine: f.mine.checked, createdAt: p.createdAt || Date.now() };
         delete next.stub;
-        for (const k of ['does', 'where', 'steps', 'issues']) next[k] = f[k].value.trim();
-        const { created } = W.saveProgram(next, rows('in'), rows('out'));
+        for (const k of ['does', 'where', 'issues']) next[k] = f[k].value.trim();
+        const { created } = W.saveProgram(next, rows('in'), rows('out'), steps);
         close();
         toast(created ? `บันทึกแล้ว · สร้างการ์ดใหม่ ${created} ใบ` : 'บันทึกแล้ว');
       };
       sheet.querySelector('[data-delete]')?.addEventListener('click', async () => {
         if (!(await confirmBox(`ลบ "${p.name}"? การเชื่อมต่อที่เกี่ยวข้องจะหายไปด้วย`, { ok: 'ลบ', danger: true }))) return;
-        store.batch(() => {
-          for (const o of W.programs()) if (o.links?.some((l) => l.to === p.id)) store.patch('programs', o.id, { links: o.links.filter((l) => l.to !== p.id) });
-          for (const h of W.routines()) if (h.programId === p.id) store.patch('habits', h.id, { programId: '' });
-          store.remove('programs', p.id);
-        });
+        W.deleteProgram(p.id);
         close();
       });
     },
