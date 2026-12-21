@@ -11,6 +11,7 @@
 //   stepList: [{ text, to }] วิธีใช้ทีละข้อ ข้อที่พาไปอีกโปรแกรมมี to = id ปลายทาง
 //   steps: ข้อความของวิธีใช้ (เขียนจาก stepList ให้เวอร์ชันเก่ายังอ่านได้) stepsAt: steps ตอนบันทึก stepList
 //   ถ้า steps ไม่ตรง stepsAt แปลว่าเครื่องที่ยังเป็นเวอร์ชันเก่าแก้ไว้ ใช้ข้อความนั้นแยกเป็นข้อใหม่
+//   users: [{ dept (id การ์ดชนิดคน / แผนก), roles: [ตำแหน่ง], use (ตำแหน่งเหล่านี้ใช้ทำอะไร) }] ใครใช้โปรแกรมนี้
 // งานประจำวันคือกิจวัตรที่ work = true (programId = การ์ดวิธีทำที่ผูกไว้)
 
 import * as store from './store.js';
@@ -428,6 +429,30 @@ export const stepsInto = (id) =>
 // ขั้นตอนของตัวนี้ที่พาไปตัวอื่น
 export const stepsOut = (p) => stepsOf(p).map((s, i) => ({ ...s, n: i + 1, node: s.to && s.to !== p.id ? store.get('programs', s.to) : null })).filter((s) => s.node);
 
+// ---------- ใครใช้ (แผนกและตำแหน่ง) ----------
+
+const byTh = (a, b) => a.localeCompare(b, 'th');
+
+export const usersOf = (p) => (p?.users || []).map((u) => ({ ...u, roles: u.roles || [], use: u.use || '', node: u.dept !== p.id && store.get('programs', u.dept) })).filter((u) => u.node);
+
+// โปรแกรมที่แผนกนี้ใช้ [{ program, roles, use }]
+export const usedBy = (deptId) => programs().flatMap((p) => usersOf(p).filter((u) => u.dept === deptId).map((u) => ({ program: p, roles: u.roles, use: u.use })));
+
+// แผนกที่มีโปรแกรมใช้อยู่
+export function departments() {
+  const ids = new Set(programs().flatMap((p) => usersOf(p).map((u) => u.dept)));
+  return programs().filter((p) => ids.has(p.id));
+}
+
+export const rolesOf = (deptId) => [...new Set(usedBy(deptId).flatMap((u) => u.roles))].sort(byTh);
+export const allRoles = () => [...new Set(programs().flatMap((p) => usersOf(p).flatMap((u) => u.roles)))].sort(byTh);
+
+// โปรแกรมของแผนก (และตำแหน่ง ถ้าเลือก) ตำแหน่งที่ไม่ระบุ = ทุกตำแหน่งในแผนกนั้นใช้
+export const programsOf = (deptId, role = '') =>
+  usedBy(deptId)
+    .filter((u) => !role || !u.roles.length || u.roles.includes(role))
+    .map((u) => u.program);
+
 const withSteps = (rec, list) => {
   const steps = stepsText(list);
   return { ...rec, stepList: list, steps, stepsAt: steps };
@@ -442,6 +467,7 @@ export function deleteProgram(id) {
       if (o.links?.some((l) => l.to === id)) fields.links = o.links.filter((l) => l.to !== id);
       const list = stepsOf(o);
       if (list.some((s) => s.to === id)) Object.assign(fields, withSteps({}, list.map((s) => (s.to === id ? { ...s, to: '' } : s))));
+      if (o.users?.some((u) => u.dept === id)) fields.users = o.users.filter((u) => u.dept !== id);
       if (Object.keys(fields).length) store.patch('programs', o.id, fields);
     }
     for (const h of routines()) if (h.programId === id) store.patch('habits', h.id, { programId: '' });
@@ -454,8 +480,9 @@ const detail = (r) => Object.fromEntries(DETAIL.map((k) => [k, String(r[k] || ''
 
 // บันทึกการ์ดพร้อมเส้นเชื่อมทั้งสองฝั่ง ชื่อที่พิมพ์แล้วยังไม่มีในแอปจะได้การ์ดเปล่า (stub)
 // ins / outs: [{ name, kind, label, part, how, when }]  steps: [{ text, name, kind }] (name = ข้อนี้พาไปที่ไหน)
+// users: [{ name (แผนก), roles: [ตำแหน่ง], use }] แผนกที่ยังไม่มีได้การ์ดชนิดคน / แผนก  · steps / users เป็น null = ไม่แตะ
 // คืน { saved, created }
-export function saveProgram(rec, ins, outs, steps = null) {
+export function saveProgram(rec, { ins = [], outs = [], steps = null, users = null } = {}) {
   const id = rec.id || uid();
   let saved;
   let created = 0;
@@ -471,7 +498,22 @@ export function saveProgram(rec, ins, outs, steps = null) {
     };
     const links = outs.map((r) => ({ to: idOf(r), ...detail(r) })).filter((l) => l.to);
     const list = steps && steps.map((r) => ({ text: String(r.text || '').trim(), to: (r.name && idOf(r)) || '' })).filter((s) => s.text || s.to);
-    saved = store.put('programs', list ? withSteps({ ...rec, id, links }, list) : { ...rec, id, links });
+    let who;
+    if (users) {
+      // แผนกเดียวกันหลายแถว รวมตำแหน่งเป็นแถวเดียว
+      const byDept = new Map();
+      for (const r of users) {
+        const dept = r.name && idOf({ name: r.name, kind: 'person' });
+        if (!dept) continue;
+        const cur = byDept.get(dept) || { dept, roles: [], use: '' };
+        cur.roles = [...new Set([...cur.roles, ...(r.roles || []).map((x) => String(x).trim()).filter(Boolean)])];
+        cur.use = [cur.use, String(r.use || '').trim()].filter(Boolean).join(' · ');
+        byDept.set(dept, cur);
+      }
+      who = [...byDept.values()];
+    }
+    const base = { ...rec, id, links, ...(who ? { users: who } : {}) };
+    saved = store.put('programs', list ? withSteps(base, list) : base);
     const want = new Map();
     for (const r of ins) {
       const from = idOf(r);

@@ -8,7 +8,7 @@ import { esc, uid, today, fmtDate } from '../utils.js';
 import { icon, openSheet, confirmBox, toast, emptyState, progress } from '../ui.js';
 import { habitRow, habitAction, editHabit } from './habits.js';
 import { resize, saveImage, imageUrl } from '../slips.js';
-import { programsTab, openProgram, editProgram, factRows, privacyHint } from './workprograms.js';
+import { programsTab, programsAct, openProgram, editProgram, factRows, privacyHint } from './workprograms.js';
 
 let tab = 'today';
 let query = '';
@@ -125,6 +125,7 @@ export function render(root) {
     if (!el) return;
     const id = el.closest('[data-id]')?.dataset.id;
     if (el.closest('.habit-row') && habitAction(el.dataset.act, store.get('habits', id), today())) return;
+    if (tab === 'programs' && programsAct(el.dataset.act, el)) return render(root);
     switch (el.dataset.act) {
       case 'add':
         return { today: addRoutine, products: addProductMenu, programs: () => editProgram() }[tab]();

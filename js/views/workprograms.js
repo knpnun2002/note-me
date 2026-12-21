@@ -20,6 +20,22 @@ const LABELS = {
 };
 const label = (kind, k) => (LABELS[kind] || LABELS.program)[k];
 
+// แท็บโปรแกรม: จัดรายการตามชนิดหรือแผนก และแผนผังที่เลือกดูเฉพาะแผนก / ตำแหน่ง
+let groupBy = 'kind';
+let mapDept = '';
+let mapRole = '';
+
+// ปุ่มในแท็บนี้ (หน้างานเรียกก่อนปุ่มอื่น) คืน true = จัดการแล้ว ให้วาดหน้าใหม่
+export function programsAct(act, el) {
+  if (act === 'group-by') groupBy = el.dataset.v;
+  else if (act === 'map-dept') {
+    mapDept = el.dataset.v;
+    mapRole = '';
+  } else if (act === 'map-role') mapRole = el.dataset.v;
+  else return false;
+  return true;
+}
+
 const kindOptions = (sel) => Object.entries(W.KINDS).map(([k, v]) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${v.icon} ${v.name}</option>`).join('');
 
 // ---------- แท็บ ----------
@@ -33,18 +49,65 @@ function rowSub(p) {
 
 const badges = (p) => `${p.mine ? ' <span class="badge">ทำเอง</span>' : ''}${p.stub ? ' <span class="badge warn">ยังไม่ได้กรอก</span>' : ''}`;
 
+const roleText = (u) => [u.roles.join(', '), u.use].filter(Boolean).join(' · ');
+
 export function programsTab() {
   const list = W.programs();
-  const row = (p) => `<button class="row" data-act="program" data-id="${p.id}"><span class="emoji-tile">${esc(W.nodeIcon(p))}</span>
-    <span class="row-text"><span class="row-title">${esc(p.name)}${badges(p)}</span><span class="row-sub">${esc(rowSub(p))}</span></span>${icon('right', 18)}</button>`;
-  const kinds = Object.keys(W.KINDS).filter((k) => list.some((p) => W.kindOf(p) === k));
-  const sections =
-    kinds.length > 1
-      ? kinds.map((k) => `<h3 class="section-label">${W.KINDS[k].icon} ${W.KINDS[k].name}</h3><div class="list card">${list.filter((p) => W.kindOf(p) === k).map(row).join('')}</div>`).join('')
-      : `<h3 class="section-label">โปรแกรมทั้งหมด</h3><div class="list card">${list.map(row).join('') || emptyState('ยังไม่มีโปรแกรม กด + เพื่อเพิ่มตัวแรก')}</div>`;
-  const map = programMap(list);
+  const depts = W.departments();
+  if (mapDept && !depts.some((d) => d.id === mapDept)) mapDept = '';
+  const roles = mapDept ? W.rolesOf(mapDept) : [];
+  if (mapRole && !roles.includes(mapRole)) mapRole = '';
+  if (!depts.length) groupBy = 'kind';
+  const row = (p, sub = rowSub(p)) => `<button class="row" data-act="program" data-id="${p.id}"><span class="emoji-tile">${esc(W.nodeIcon(p))}</span>
+    <span class="row-text"><span class="row-title">${esc(p.name)}${badges(p)}</span><span class="row-sub">${esc(sub)}</span></span>${icon('right', 18)}</button>`;
+  const section = (title, rows) => `<h3 class="section-label">${esc(title)}</h3><div class="list card">${rows}</div>`;
+  let sections;
+  if (groupBy === 'dept') {
+    // โปรแกรมที่หลายแผนกใช้ ขึ้นในทุกแผนก
+    const used = new Set();
+    sections = depts
+      .map((d) =>
+        section(
+          `${W.nodeIcon(d)} ${d.name}`,
+          W.usedBy(d.id)
+            .map((u) => {
+              used.add(u.program.id);
+              return row(u.program, roleText(u) || rowSub(u.program));
+            })
+            .join('')
+        )
+      )
+      .join('');
+    const rest = list.filter((p) => !used.has(p.id) && W.kindOf(p) !== 'person');
+    const people = list.filter((p) => W.kindOf(p) === 'person');
+    sections += `${rest.length ? section('ยังไม่ระบุแผนก', rest.map((p) => row(p)).join('')) : ''}${people.length ? section(`${W.KINDS.person.icon} การ์ดคน / แผนก`, people.map((p) => row(p)).join('')) : ''}`;
+  } else {
+    const kinds = Object.keys(W.KINDS).filter((k) => list.some((p) => W.kindOf(p) === k));
+    sections =
+      kinds.length > 1
+        ? kinds.map((k) => section(`${W.KINDS[k].icon} ${W.KINDS[k].name}`, list.filter((p) => W.kindOf(p) === k).map((p) => row(p)).join(''))).join('')
+        : section('โปรแกรมทั้งหมด', list.map((p) => row(p)).join('') || emptyState('ยังไม่มีโปรแกรม กด + เพื่อเพิ่มตัวแรก'));
+  }
+  const focus = mapDept ? new Set(W.programsOf(mapDept, mapRole).map((p) => p.id)) : null;
+  const hasMap = !!programMap(list);
+  const map = hasMap && programMap(list, focus);
+  const dept = mapDept && store.get('programs', mapDept);
+  const chips = (act, items, sel) => `<div class="filter-chips ${act === 'map-role' ? 'sub' : ''}">${items.map(([v, text]) => `<button class="fchip ${v === sel ? 'sel' : ''}" data-act="${act}" data-v="${esc(v)}">${esc(text)}</button>`).join('')}</div>`;
   return `
-    ${map ? `<h3 class="section-label">แผนผังการเชื่อมต่อ</h3><div class="card map-card">${map}</div><p class="hint center">ลูกศรทึบชี้จากที่มาข้อมูลไปตัวที่รับต่อ ลูกศรประคือข้อในวิธีใช้ที่พาไปอีกโปรแกรม แตะกล่องเพื่อดูรายละเอียด</p>` : ''}
+    ${
+      hasMap
+        ? `<h3 class="section-label">แผนผังการเชื่อมต่อ</h3>
+          ${depts.length ? chips('map-dept', [['', 'ทุกแผนก'], ...depts.map((d) => [d.id, `${W.nodeIcon(d)} ${d.name}`])], mapDept) : ''}
+          ${roles.length ? chips('map-role', [['', 'ทุกตำแหน่ง'], ...roles.map((r) => [r, r])], mapRole) : ''}
+          <div class="card map-card">${map}</div>
+          <p class="hint center">${
+            dept
+              ? `เห็นเฉพาะโปรแกรมของ ${esc(dept.name)}${mapRole ? ` · ${esc(mapRole)}` : ''}${map.includes(' dim"') ? ' ตัวสีจางคือตัวที่เชื่อมอยู่แต่ไม่ได้ใช้เอง' : ''}`
+              : 'ลูกศรทึบชี้จากที่มาข้อมูลไปตัวที่รับต่อ ลูกศรประคือข้อในวิธีใช้ที่พาไปอีกโปรแกรม แตะกล่องเพื่อดูรายละเอียด'
+          }</p>`
+        : ''
+    }
+    ${depts.length ? `<div class="group-by"><span class="muted small">จัดรายการตาม</span>${chips('group-by', [['kind', 'ชนิด'], ['dept', 'แผนก']], groupBy)}</div>` : ''}
     ${sections}
     ${privacyHint}`;
 }
@@ -53,7 +116,8 @@ export function programsTab() {
 
 const BOX = { w: 148, h: 46, gx: 18, gy: 58 };
 
-function programMap(list) {
+// focus: id ของโปรแกรมที่จะดู (แผนก / ตำแหน่งที่เลือก) แสดงพร้อมตัวที่เชื่อมกับมันแบบสีจาง
+function programMap(list, focus = null) {
   // เส้นส่งข้อมูล (ทึบ) และข้อในวิธีใช้ที่พาไปอีกโปรแกรม (ประสีส้ม) คู่เดียวกันหลายเส้นรวมเป็นเส้นเดียว
   const pairs = new Map();
   const add = (type, from, to, text) => {
@@ -66,7 +130,9 @@ function programMap(list) {
     for (const l of p.links || []) add('data', p.id, l.to, l.label);
     for (const s of W.stepsOut(p)) add('step', p.id, s.to, `ข้อ ${s.n}${s.text ? ` ${s.text}` : ''}`);
   }
+  if (focus) for (const [k, e] of pairs) if (!focus.has(e.from) && !focus.has(e.to)) pairs.delete(k);
   const linked = new Set([...pairs.values()].flatMap((e) => [e.from, e.to]));
+  if (focus) for (const id of focus) linked.add(id);
   const nodes = list.filter((p) => linked.has(p.id));
   if (!nodes.length) return '';
   const layers = W.mapLayers(nodes, [...pairs.values()]);
@@ -121,7 +187,7 @@ function programMap(list) {
   const boxes = nodes
     .map((p) => {
       const { x, y } = pos.get(p.id);
-      return `<g data-act="program" data-id="${p.id}" class="map-node kind-${W.kindOf(p)} ${p.mine ? 'mine' : ''} ${p.stub ? 'stub' : ''}" role="button" tabindex="0" aria-label="${esc(p.name)}">
+      return `<g data-act="program" data-id="${p.id}" class="map-node kind-${W.kindOf(p)} ${p.mine ? 'mine' : ''} ${p.stub ? 'stub' : ''} ${focus && !focus.has(p.id) ? 'dim' : ''}" role="button" tabindex="0" aria-label="${esc(p.name)}">
         <rect x="${x}" y="${y}" width="${BOX.w}" height="${BOX.h}" rx="12"/>
         <text x="${x + BOX.w / 2}" y="${y + BOX.h / 2 + 5}" text-anchor="middle">${esc(`${W.nodeIcon(p)} ${cut(p.name, 14)}`)}</text></g>`;
     })
@@ -150,6 +216,19 @@ export function openProgram(id) {
   const jobs = W.routines().filter((h) => h.programId === id);
   const steps = W.stepsOf(p);
   const cameFrom = W.stepsInto(id);
+  const users = W.usersOf(p);
+  const usersView = users.length
+    ? `<div class="field"><span>ใครใช้</span><div class="list card">${users
+        .map((u) => `<button class="row" data-open="${u.dept}"><span class="emoji-tile">${esc(W.nodeIcon(u.node))}</span><span class="row-text"><span class="row-title">${esc(u.node.name)}</span>${roleText(u) ? `<span class="row-sub">${esc(roleText(u))}</span>` : ''}</span>${icon('right', 18)}</button>`)
+        .join('')}</div></div>`
+    : '';
+  // การ์ดแผนก: โปรแกรมที่แผนกนี้ใช้ แยกตามตำแหน่ง (ไม่ระบุตำแหน่ง = ทุกตำแหน่ง)
+  const usedBy = W.usedBy(id);
+  const progRow = (u) => `<button class="row" data-open="${u.program.id}"><span class="emoji-tile">${esc(W.nodeIcon(u.program))}</span><span class="row-text"><span class="row-title">${esc(u.program.name)}</span>${u.use || u.program.does ? `<span class="row-sub">${esc(u.use || u.program.does)}</span>` : ''}</span>${icon('right', 18)}</button>`;
+  const byRole = [...W.rolesOf(id).map((r) => [r, usedBy.filter((u) => u.roles.includes(r))]), ['ทุกตำแหน่ง / ไม่ระบุตำแหน่ง', usedBy.filter((u) => !u.roles.length)]].filter(([, l]) => l.length);
+  const usedView = usedBy.length
+    ? `<div class="field"><span>โปรแกรมที่${kind === 'person' ? 'แผนกนี้' : 'ตัวนี้'}ใช้</span>${byRole.map(([r, l]) => `<div class="role-head">${esc(r)}</div><div class="list card">${l.map(progRow).join('')}</div>`).join('')}</div>`
+    : '';
   const stepsView = steps.length
     ? `<div class="fact"><span>${esc(label(kind, 'steps'))}</span><ol class="steps-view">${steps
         .map((s) => {
@@ -173,7 +252,7 @@ export function openProgram(id) {
     title: `${W.nodeIcon(p)} ${p.name}`,
     body: `<div class="form">
       <p class="hint top">${esc(W.KINDS[kind].name)}${p.mine ? ' · ฉันทำ / ดูแลเอง' : ''}${p.stub ? ' · ยังไม่ได้กรอก สร้างจากการพิมพ์ชื่อตอนเชื่อมต่อ' : ''}</p>
-      ${factRows([[label(kind, 'does'), p.does], [label(kind, 'where'), p.where]])}${stepsView}${factRows([['ปัญหาที่เคยเจอและวิธีแก้', p.issues]])}
+      ${factRows([[label(kind, 'does'), p.does], [label(kind, 'where'), p.where]])}${usersView}${usedView}${stepsView}${factRows([['ปัญหาที่เคยเจอและวิธีแก้', p.issues]])}
       ${
         cameFrom.length
           ? `<div class="field"><span>เข้ามาจากขั้นตอนของ</span><div class="list card">${cameFrom
@@ -182,7 +261,7 @@ export function openProgram(id) {
           : ''
       }
       ${linkList('ที่มาข้อมูล (รับข้อมูลจาก)', ins, 'in')}${linkList('ส่งข้อมูลไปที่', outs, 'out')}
-      ${ins.length || outs.length ? '<p class="hint">แตะที่มาข้อมูลเพื่อไล่ย้อนไปต้นทางต่อ</p>' : steps.some((s) => s.to) || cameFrom.length ? '' : '<p class="hint">ยังไม่ได้เชื่อมกับตัวอื่น กดแก้ไขเพื่อใส่ที่มาข้อมูลและปลายทาง</p>'}
+      ${ins.length || outs.length ? '<p class="hint">แตะที่มาข้อมูลเพื่อไล่ย้อนไปต้นทางต่อ</p>' : steps.some((s) => s.to) || cameFrom.length || users.length || usedBy.length ? '' : '<p class="hint">ยังไม่ได้เชื่อมกับตัวอื่น กดแก้ไขเพื่อใส่ที่มาข้อมูลและปลายทาง</p>'}
       ${jobs.length ? `<p class="hint">ใช้ในงานประจำ: ${esc(jobs.map((h) => h.name).join(', '))}</p>` : ''}
       <div class="sheet-actions"><button class="btn btn-primary grow" data-edit>${icon('edit', 18)} ${p.stub ? 'กรอกรายละเอียด' : 'แก้ไข'}</button></div></div>`,
     onMount(sheet, close) {
@@ -214,6 +293,20 @@ function linkCard(dir, l = {}) {
       <div class="link-pair"><select data-how aria-label="มายังไง"><option value="">มายังไง</option>${how.map((h) => `<option ${h === l.how ? 'selected' : ''}>${esc(h)}</option>`).join('')}</select>
         <input data-when list="when-list" value="${esc(l.when || '')}" placeholder="บ่อยแค่ไหน" maxlength="30" aria-label="บ่อยแค่ไหน"></div></div>
     ${more ? '' : '<button type="button" class="link link-plain" data-more>+ ส่วนไหน มายังไง บ่อยแค่ไหน</button>'}
+  </div>`;
+}
+
+const roleChip = (r) => `<span class="role-chip" data-role="${esc(r)}">${esc(r)}<button type="button" data-del-role aria-label="ลบตำแหน่ง ${esc(r)}">${icon('x', 14)}</button></span>`;
+
+// แถว "ใครใช้": แผนก + ตำแหน่ง (หลายตำแหน่ง) + ใช้ทำอะไร
+function userCard(u = {}) {
+  return `<div class="link-card" data-user>
+    <div class="link-top"><span class="link-ic" data-ic>${esc(u.node ? W.nodeIcon(u.node) : W.KINDS.person.icon)}</span>
+      <input data-dept list="dept-names" value="${esc(u.node?.name || '')}" placeholder="แผนก เช่น ฝ่ายการตลาด" maxlength="60" aria-label="แผนก">
+      <button type="button" class="icon-btn sm" data-del-user aria-label="ลบแผนกนี้">${icon('x', 16)}</button></div>
+    <span class="link-new" hidden>ยังไม่มีในแอป จะสร้างการ์ดแผนกให้</span>
+    <div class="role-box">${(u.roles || []).map(roleChip).join('')}<input data-role-input list="role-names" placeholder="+ ตำแหน่ง เช่น Content Creator" maxlength="40" aria-label="เพิ่มตำแหน่ง" enterkeyhint="done"></div>
+    <input data-use value="${esc(u.use || '')}" placeholder="ตำแหน่งเหล่านี้ใช้ทำอะไร (ถ้ามี)" maxlength="120" aria-label="ใช้ทำอะไร">
   </div>`;
 }
 
@@ -254,6 +347,10 @@ export function editProgram(p) {
         <input name="name" value="${esc(p.name)}" maxlength="60" aria-label="ชื่อ" autofocus></div></div>
       <label class="field"><span data-l="does">${label(kind, 'does')}</span><textarea name="does" rows="2" placeholder="อธิบายสั้นๆ แบบที่เล่าให้คนใหม่ฟัง">${esc(p.does)}</textarea></label>
       <label class="field"><span data-l="where">${label(kind, 'where')}</span><input name="where" value="${esc(p.where)}"></label>
+      <div class="field" data-users-field ${kind === 'person' ? 'hidden' : ''}><span>ใครใช้ (แผนกและตำแหน่ง)</span>
+        <div data-users>${(p.id ? W.usersOf(p) : []).map(userCard).join('')}</div>
+        <button type="button" class="link link-plain" data-add-user>+ เพิ่มแผนก</button>
+        <p class="hint">ใช้หลายแผนกได้ แต่ละแผนกใส่ได้หลายตำแหน่ง พิมพ์ตำแหน่งแล้วกด Enter หรือคั่นด้วย ,</p></div>
       <div class="field"><span data-l="steps">${label(kind, 'steps')}</span>
         <ol class="step-edit" data-steps>${(W.stepsOf(p).length ? W.stepsOf(p) : [{}]).map(stepRow).join('')}</ol>
         <button type="button" class="link link-plain" data-add-step>+ เพิ่มขั้นตอน</button>
@@ -267,6 +364,8 @@ export function editProgram(p) {
         <button type="button" class="link link-plain" data-add-link="out">+ เพิ่มปลายทาง</button></div>
       <p class="hint">พิมพ์ชื่อที่ยังไม่มีในแอปได้เลย แอปจะสร้างการ์ดเปล่าให้ไปเติมทีหลัง</p>
       <datalist id="prog-names">${others.map((o) => `<option value="${esc(o.name)}">`).join('')}</datalist>
+      <datalist id="dept-names">${[...new Map([...W.departments(), ...W.programs().filter((o) => W.kindOf(o) === 'person')].filter((o) => o.id !== p.id).map((o) => [o.id, o])).values()].map((o) => `<option value="${esc(o.name)}">`).join('')}</datalist>
+      <datalist id="role-names">${W.allRoles().map((r) => `<option value="${esc(r)}">`).join('')}</datalist>
       <datalist id="when-list">${W.WHEN.map((w) => `<option value="${esc(w)}">`).join('')}</datalist>
       <label class="check-line"><input type="checkbox" name="mine" ${p.mine ? 'checked' : ''}><span>ฉันทำ / ดูแลเอง</span></label>
       <div class="sheet-actions">
@@ -282,6 +381,7 @@ export function editProgram(p) {
         // ไอคอนยังเป็นของชนิดเดิมอยู่ เปลี่ยนตามชนิดใหม่
         if (!f.icon.value.trim() || f.icon.value.trim() === W.KINDS[lastKind].icon) f.icon.value = W.KINDS[k].icon;
         for (const el of form.querySelectorAll('[data-l]')) el.textContent = label(k, el.dataset.l);
+        form.querySelector('[data-users-field]').hidden = k === 'person';
         lastKind = k;
       };
       // ชื่อที่ยังไม่มี: โชว์ตัวเลือกชนิด และเดาชนิดจากชื่อ (จนกว่าจะเลือกเอง)
@@ -294,6 +394,31 @@ export function editProgram(p) {
         card.querySelector('.link-new').hidden = !name || !!found || self;
         card.querySelector('[data-ic]').textContent = found ? W.nodeIcon(found) : name ? W.KINDS[kindSel.value].icon : '→';
       };
+      // แผนกที่ยังไม่มี: บอกว่าจะสร้างการ์ดแผนกให้
+      const refreshUser = (card) => {
+        const name = card.querySelector('[data-dept]').value.trim();
+        const found = W.findProgram(name, p.id);
+        const self = name && name.toLowerCase() === f.name.value.trim().toLowerCase();
+        card.querySelector('.link-new').hidden = !name || !!found || self;
+        card.querySelector('[data-ic]').textContent = found ? W.nodeIcon(found) : W.KINDS.person.icon;
+      };
+      // ตำแหน่งที่พิมพ์ค้างไว้กลายเป็นป้าย (คั่นหลายตำแหน่งด้วย , ได้)
+      const addRoles = (input) => {
+        const have = new Set([...input.parentElement.querySelectorAll('[data-role]')].map((c) => c.dataset.role.toLowerCase()));
+        for (const r of input.value.split(/[,،]/).map((x) => x.trim()).filter(Boolean)) {
+          if (have.has(r.toLowerCase())) continue;
+          have.add(r.toLowerCase());
+          input.insertAdjacentHTML('beforebegin', roleChip(r));
+        }
+        input.value = '';
+      };
+      form.addEventListener('keydown', (e) => {
+        if (e.target.matches('[data-role-input]') && (e.key === 'Enter' || e.key === ',')) {
+          e.preventDefault();
+          addRoles(e.target);
+        }
+      });
+      form.addEventListener('focusout', (e) => e.target.matches('[data-role-input]') && addRoles(e.target));
       const stepsBox = form.querySelector('[data-steps]');
       const number = () => stepsBox.querySelectorAll('.step-no').forEach((el, i) => (el.textContent = `${i + 1}.`));
       // ช่องขั้นตอนสูงตามข้อความ
@@ -305,6 +430,9 @@ export function editProgram(p) {
       stepsBox.querySelectorAll('[data-text]').forEach(grow);
       form.addEventListener('input', (e) => {
         if (e.target.matches('[data-text]')) return grow(e.target);
+        if (e.target.matches('[data-dept]')) return refreshUser(e.target.closest('[data-user]'));
+        // เลือกจากรายการที่แนะนำ หรือพิมพ์ , ให้เป็นป้ายเลย
+        if (e.target.matches('[data-role-input]')) return (e.inputType === 'insertReplacementText' || !e.inputType || /[,،]/.test(e.target.value)) && addRoles(e.target);
         const card = e.target.closest('[data-link], .step-go-edit');
         if (card && e.target.matches('[data-name], [data-go]')) refresh(card);
       });
@@ -322,6 +450,12 @@ export function editProgram(p) {
           box.insertAdjacentHTML('beforeend', linkCard(add));
           box.lastElementChild.querySelector('[data-name]').focus();
         } else if (e.target.closest('[data-del-link]')) e.target.closest('[data-link]').remove();
+        else if (e.target.closest('[data-add-user]')) {
+          const box = form.querySelector('[data-users]');
+          box.insertAdjacentHTML('beforeend', userCard());
+          box.lastElementChild.querySelector('[data-dept]').focus();
+        } else if (e.target.closest('[data-del-user]')) e.target.closest('[data-user]').remove();
+        else if (e.target.closest('[data-del-role]')) e.target.closest('[data-role]').remove();
         else if (e.target.closest('[data-add-step]')) {
           stepsBox.insertAdjacentHTML('beforeend', stepRow());
           number();
@@ -372,10 +506,17 @@ export function editProgram(p) {
           name: r.querySelector('[data-go]').value.trim(),
           kind: r.querySelector('[data-kind]').value,
         }));
+        for (const input of form.querySelectorAll('[data-role-input]')) addRoles(input);
+        const users =
+          f.kind.value === 'person'
+            ? null
+            : [...form.querySelectorAll('[data-user]')]
+                .map((c) => ({ name: c.querySelector('[data-dept]').value.trim(), roles: [...c.querySelectorAll('[data-role]')].map((x) => x.dataset.role), use: c.querySelector('[data-use]').value }))
+                .filter((r) => r.name);
         const next = { ...((p.id && store.get('programs', p.id)) || p), name, kind: f.kind.value, icon: f.icon.value.trim() || W.KINDS[f.kind.value].icon, mine: f.mine.checked, createdAt: p.createdAt || Date.now() };
         delete next.stub;
         for (const k of ['does', 'where', 'issues']) next[k] = f[k].value.trim();
-        const { created } = W.saveProgram(next, rows('in'), rows('out'), steps);
+        const { created } = W.saveProgram(next, { ins: rows('in'), outs: rows('out'), steps, users });
         close();
         toast(created ? `บันทึกแล้ว · สร้างการ์ดใหม่ ${created} ใบ` : 'บันทึกแล้ว');
       };
