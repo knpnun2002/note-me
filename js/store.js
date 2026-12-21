@@ -10,7 +10,7 @@ export const COLLECTIONS = [
   'transactions', 'categories', 'recurring', 'goals',
   'wallets', 'payees', 'loans', 'splits',
   'subjects', 'knowledge', 'sessions',
-  'products', 'programs',
+  'products', 'productSets', 'programs',
   'areas', 'lifeGoals',
   'settings',
 ];

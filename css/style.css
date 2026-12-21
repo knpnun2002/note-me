@@ -1185,7 +1185,33 @@ button.budget-item { display: block; width: 100%; text-align: left; }
 .quiz-choices button.dim { opacity: 0.5; }
 .quiz-ok { color: var(--income); font-weight: 600; }
 .quiz-no { color: var(--danger); font-weight: 600; }
-.link-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 32px; gap: 6px; align-items: center; margin-bottom: 8px; }
+.work-tools.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.work-tools.three .btn { gap: 5px; padding: 0 6px; }
+.sim-banner { display: grid; gap: 6px; margin-bottom: 12px; border: 1px solid var(--accent); }
+.sim-banner p { margin: 0; }
+.sim-banner .sheet-actions { margin-top: 4px; }
+.row .badge { flex: none; }
+.badge.warn { background: #fff1dc; color: var(--warn); }
+.cmp-open { display: grid; justify-items: center; gap: 2px; width: 100%; color: inherit; font: inherit; font-weight: 600; }
+.cmp-open span { color: var(--accent); }
+.set-vals { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 10px; }
+.set-vals .wide { grid-column: 1 / -1; }
+.set-vals .field input { min-height: 40px; }
+.set-member { display: grid; gap: 8px; padding: 10px 12px; margin-bottom: 8px; border: 1px solid var(--line); border-radius: 12px; }
+.set-member-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.set-member-head .emoji-tile { width: 32px; height: 32px; border-radius: 9px; font-size: 16px; }
+.set-member-head b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.field-line { display: grid; grid-template-columns: minmax(0, 1fr) 32px; gap: 6px; align-items: center; margin-bottom: 6px; }
+.link-card { display: grid; gap: 8px; padding: 10px; margin-bottom: 8px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.link-top { display: grid; grid-template-columns: 28px minmax(0, 1fr) 32px; gap: 6px; align-items: center; }
+.link-ic { font-size: 20px; text-align: center; }
+.link-new { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted); }
+.link-new span { flex: none; }
+.field .link-new select { flex: 1; width: auto; min-width: 0; min-height: 38px; font-size: 14px; }
+.link-more { display: grid; gap: 8px; }
+.link-more[hidden], .link-new[hidden] { display: none; }
+.link-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+.link-card [data-more] { justify-self: start; font-size: 12.5px; }
 .map-card { overflow-x: auto; padding: 6px; }
 .map-card svg { display: block; width: 100%; height: auto; margin: 0 auto; font-family: var(--font); }
 .map-line { fill: none; stroke: #93b4ee; stroke-width: 1.6; }
@@ -1195,6 +1221,16 @@ button.budget-item { display: block; width: 100%; text-align: left; }
 .map-node.mine rect { fill: var(--accent-soft); stroke: var(--accent); }
 .map-node text { font-size: 13px; font-weight: 600; fill: var(--text); }
 .map-label { font-size: 11px; fill: var(--muted); paint-order: stroke; stroke: #fff; stroke-width: 4px; }
+.map-node.kind-file rect, .mlg.kind-file { fill: #ecfdf3; stroke: #7fd3a3; background: #ecfdf3; border-color: #7fd3a3; }
+.map-node.kind-db rect, .mlg.kind-db { fill: #f4f0ff; stroke: #b9a6f5; background: #f4f0ff; border-color: #b9a6f5; }
+.map-node.kind-person rect, .mlg.kind-person { fill: #fdf0f7; stroke: #f2a5cb; background: #fdf0f7; border-color: #f2a5cb; }
+.map-node.kind-outside rect, .mlg.kind-outside { fill: #eef9ff; stroke: #7cc8ef; background: #eef9ff; border-color: #7cc8ef; }
+.map-node.kind-paper rect, .mlg.kind-paper { fill: #fff8e8; stroke: #f0c96a; background: #fff8e8; border-color: #f0c96a; }
+.map-node.mine rect { stroke: var(--accent); stroke-width: 2; }
+.map-node.stub rect { stroke-dasharray: 5 4; }
+.map-legend { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; padding: 6px 4px 2px; }
+.mlg { padding: 2px 9px; border: 1px solid #bcd0f5; border-radius: 99px; background: var(--surface); font-size: 11.5px; color: var(--text); }
+.mlg.stub { border-style: dashed; color: var(--muted); }
 
 /* ---------- ชีวิต ---------- */
 .area-ring { position: relative; flex: none; display: inline-flex; align-items: center; justify-content: center; width: 48px; height: 48px; font-size: 20px; }

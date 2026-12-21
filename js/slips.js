@@ -262,6 +262,13 @@ export async function uploadPending() {
         if (store.get('products', p.id)?.imageId === p.imageId) store.patch('products', p.id, { imageFileId: fileId }, { silent: true });
       }
     }
+    for (const s of store.all('productSets')) {
+      const blob = s.imageId && !s.imageFileId ? await store.kvGet(imageKey(s.imageId)) : null;
+      if (blob) {
+        const fileId = await sync.uploadBlob(blob, `set-${s.imageId}.jpg`, 'products');
+        if (store.get('productSets', s.id)?.imageId === s.imageId) store.patch('productSets', s.id, { imageFileId: fileId }, { silent: true });
+      }
+    }
     for (const l of store.all('loans')) {
       const atts = l.attachments || [];
       if (!atts.some((a) => a.kind === 'file' && !a.fileId)) continue;

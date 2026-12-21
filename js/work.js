@@ -1,15 +1,23 @@
-// งานบริษัท: การ์ดสินค้า ควิซ และการ์ดโปรแกรม
+// งานบริษัท: การ์ดสินค้า ชุดสินค้า ควิซ และการ์ดโปรแกรม / ที่มาข้อมูล
 //
 // product: { code, name, group, look (จุดสังเกต), use (ใช้ทำอะไร / สเปก), note, similar: [id ที่หน้าตาคล้ายกัน],
+//            setId (ชุดหน้าตาเหมือน), values: { [fieldId]: ค่าของหัวข้อในชุด },
 //            imageId, imageFileId, stat: { right, wrong, last } }
-// program: { name, icon, does, where, steps, issues, mine, links: [{ to, label }] (ส่งข้อมูลไปโปรแกรมไหน) }
+// productSet: { name, common (ที่เหมือนกันทุกตัว), fields: [{ id, name }] (หัวข้อที่ต่างกัน), imageId, imageFileId }
+//   สินค้าหนึ่งตัวอยู่ได้ชุดเดียว ส่วน similar ใช้กับตัวที่คล้ายกันแต่อยู่คนละชุด
+// program: { name, kind (ดู KINDS), icon, does, where, steps, issues, mine, stub (สร้างจากการพิมพ์ชื่อ ยังไม่ได้กรอก),
+//            links: [{ to, label (ข้อมูลอะไร), part (ส่วนไหนของต้นทาง), how (มายังไง), when (บ่อยแค่ไหน) }] }
+//   เส้นเชื่อมเก็บไว้ที่ฝั่งต้นทางเสมอ "รับข้อมูลจาก" คือเส้นของตัวอื่นที่ชี้มาหาตัวนี้
 // งานประจำวันคือกิจวัตรที่ work = true (programId = การ์ดวิธีทำที่ผูกไว้)
 
 import * as store from './store.js';
 import * as L from './logic.js';
-import { today } from './utils.js';
+import { today, uid } from './utils.js';
 
-export const products = () => store.all('products').sort((a, b) => (a.group || '').localeCompare(b.group || '', 'th') || (a.code || a.name).localeCompare(b.code || b.name, 'th', { numeric: true }));
+const norm = (s) => String(s || '').trim().toLowerCase();
+const byCodeName = (a, b) => (a.code || a.name).localeCompare(b.code || b.name, 'th', { numeric: true });
+
+export const products = () => store.all('products').sort((a, b) => (a.group || '').localeCompare(b.group || '', 'th') || byCodeName(a, b));
 export const programs = () => store.all('programs').sort((a, b) => a.name.localeCompare(b.name, 'th'));
 export const routines = () => L.activeHabits().filter((h) => h.work);
 export const groups = () => [...new Set(products().map((p) => p.group).filter(Boolean))];
@@ -29,6 +37,115 @@ export function saveProduct(p) {
     }
   });
   return saved;
+}
+
+// ---------- ชุดสินค้าหน้าตาเหมือน ----------
+
+export const sets = () => store.all('productSets').sort((a, b) => a.name.localeCompare(b.name, 'th', { numeric: true }));
+export const setOf = (p) => (p?.setId && store.get('productSets', p.setId)) || null;
+export const members = (setId) => products().filter((p) => p.setId === setId);
+export const mates = (p) => (p?.setId ? products().filter((o) => o.setId === p.setId && o.id !== p.id) : []);
+export const findSet = (name) => (norm(name) && sets().find((s) => norm(s.name) === norm(name))) || null;
+
+export function ensureSet(name) {
+  return findSet(name) || store.put('productSets', { name: String(name).trim(), common: '', fields: [], imageId: '', imageFileId: '', createdAt: Date.now() });
+}
+
+// id ของหัวข้อในชุด สร้างใหม่ถ้ายังไม่มี
+export function ensureField(setId, name) {
+  const s = store.get('productSets', setId);
+  const f = (s.fields || []).find((x) => norm(x.name) === norm(name));
+  if (f) return f.id;
+  const id = uid();
+  store.patch('productSets', setId, { fields: [...(s.fields || []), { id, name: String(name).trim() }] });
+  return id;
+}
+
+// ค่าของหัวข้อตามชื่อ ใช้ตอนเทียบสินค้าที่อยู่คนละชุดกัน
+export function fieldValue(p, name) {
+  const f = setOf(p)?.fields?.find((x) => norm(x.name) === norm(name));
+  return (f && p.values?.[f.id]) || '';
+}
+
+// ตัวที่อยู่ชุดเดียวกันแล้วไม่ต้องติ๊ก "คล้ายกัน" ซ้ำ
+function tidySimilar(setId) {
+  const ids = new Set(store.all('products').filter((p) => p.setId === setId).map((p) => p.id));
+  for (const id of ids) {
+    const p = store.get('products', id);
+    if ((p.similar || []).some((x) => ids.has(x))) store.patch('products', id, { similar: p.similar.filter((x) => !ids.has(x)) });
+  }
+}
+
+// บันทึกชุด พร้อมสมาชิก ค่าของแต่ละหัวข้อ และจุดสังเกตของแต่ละตัว
+// rows: { [productId]: { look, values: { [fieldId]: ค่า } } } ตัวที่ไม่อยู่ใน rows จะถูกเอาออกจากชุด
+export function saveSet(set, rows) {
+  let saved;
+  store.batch(() => {
+    saved = store.put('productSets', set);
+    const ids = new Set((saved.fields || []).map((f) => f.id));
+    for (const p of store.all('products')) {
+      const r = rows[p.id];
+      if (r) {
+        const values = Object.fromEntries(
+          Object.entries(r.values || {})
+            .map(([k, v]) => [k, String(v || '').trim()])
+            .filter(([k, v]) => ids.has(k) && v)
+        );
+        const next = { setId: saved.id, values, look: String(r.look ?? p.look ?? '').trim() };
+        if (JSON.stringify(next) !== JSON.stringify({ setId: p.setId, values: p.values || {}, look: p.look || '' })) store.patch('products', p.id, next);
+      } else if (p.setId === saved.id) store.patch('products', p.id, { setId: '', values: {} });
+    }
+    tidySimilar(saved.id);
+  });
+  return saved;
+}
+
+export function deleteSet(id) {
+  store.batch(() => {
+    for (const p of store.all('products')) if (p.setId === id) store.patch('products', p.id, { setId: '', values: {} });
+    store.remove('productSets', id);
+  });
+}
+
+// กลุ่มสินค้าที่ติ๊ก "คล้ายกัน" ถึงกันไว้ (ยังไม่มีชุด) ใช้ตอนรวมเป็นชุดครั้งแรก
+export function similarClusters() {
+  const loose = products().filter((p) => !setOf(p));
+  const ids = new Set(loose.map((p) => p.id));
+  const seen = new Set();
+  const out = [];
+  for (const p of loose) {
+    if (seen.has(p.id) || !(p.similar || []).some((x) => ids.has(x))) continue;
+    const cluster = [];
+    const stack = [p.id];
+    seen.add(p.id);
+    while (stack.length) {
+      const cur = store.get('products', stack.pop());
+      cluster.push(cur);
+      for (const x of cur.similar || []) {
+        if (ids.has(x) && !seen.has(x)) {
+          seen.add(x);
+          stack.push(x);
+        }
+      }
+    }
+    out.push(cluster.sort(byCodeName));
+  }
+  return out;
+}
+
+export function setsFromSimilar() {
+  const clusters = similarClusters();
+  store.batch(() => {
+    for (const list of clusters) {
+      let name = `ชุด ${list[0].name}`;
+      for (let n = 2; findSet(name); n++) name = `ชุด ${list[0].name} ${n}`;
+      const s = ensureSet(name);
+      for (const p of list) store.patch('products', p.id, { setId: s.id, values: {} });
+      tidySimilar(s.id);
+    }
+    store.setSettings({ simToSetsDone: true });
+  });
+  return clusters.length;
 }
 
 // ---------- นำเข้าจาก Excel (คัดลอกตารางมาวาง) ----------
@@ -70,16 +187,19 @@ export const COLUMNS = [
   ['look', 'จุดสังเกต', /^(จุดสังเกต|ลักษณะ.*|สี.*|จุดเด่น)$/i],
   ['use', 'ใช้ทำอะไร', /^(ใช้.*|สเปก.*|spec.*|คุณสมบัติ|รายละเอียด)$/i],
   ['note', 'โน้ต', /^(โน้ต|หมายเหตุ|note|remark)$/i],
+  ['set', 'ชุด', /^(ชุด.*|ซีรีส์|series|family|set)$/i],
 ];
 
-// คืน { items, header } แถวแรกเป็นหัวตารางไหม ดูจากชื่อคอลัมน์ ไม่งั้นใช้ลำดับ รหัส ชื่อ กลุ่ม จุดสังเกต ใช้ทำอะไร โน้ต
+// คืน { items, header, extras } แถวแรกเป็นหัวตารางไหม ดูจากชื่อคอลัมน์ ไม่งั้นใช้ลำดับ รหัส ชื่อ กลุ่ม จุดสังเกต ใช้ทำอะไร โน้ต ชุด
+// คอลัมน์ที่มีหัวแต่แอปไม่รู้จัก (เช่น วัตต์ ขนาด) อยู่ใน item.extra และจะกลายเป็นหัวข้อเทียบของชุด
 export function readProducts(text) {
   const rows = parseTable(text);
-  if (!rows.length) return { items: [], header: false };
+  if (!rows.length) return { items: [], header: false, extras: [] };
   const heads = rows[0].map((c) => COLUMNS.find(([, , re]) => re.test(c))?.[0] || null);
   const header = heads.filter(Boolean).length >= Math.min(2, rows[0].length);
   // หัวคอลัมน์ซ้ำชนิดกัน ใช้อันแรก
   const keys = header ? heads.map((k, i) => (heads.indexOf(k) === i ? k : null)) : COLUMNS.map((c) => c[0]);
+  const extraCols = header ? rows[0].map((c, i) => (!heads[i] && c ? c : null)) : [];
   // วางมาคอลัมน์เดียวและไม่มีหัว = รายชื่อสินค้า
   const single = !header && rows.every((r) => r.length === 1);
   const items = [];
@@ -87,36 +207,53 @@ export function readProducts(text) {
     const item = {};
     if (single) item.name = r[0];
     else keys.forEach((k, i) => k && r[i] && (item[k] = r[i]));
+    const extra = Object.fromEntries(extraCols.map((c, i) => c && r[i] && [c, r[i]]).filter(Boolean));
     if (!item.name && !item.code) continue;
-    items.push({ code: '', ...item, name: item.name || item.code });
+    items.push({ code: '', ...item, name: item.name || item.code, ...(Object.keys(extra).length ? { extra } : {}) });
   }
-  return { items, header };
+  return { items, header, extras: extraCols.filter(Boolean) };
 }
 
 const codeKey = (c) => String(c || '').trim().toLowerCase();
 
 // รหัสตรงกับของเดิม = อัปเดตเฉพาะช่องที่มีค่า ไม่มีรหัสเทียบด้วยชื่อ
+// คอลัมน์ "ชุด" จัดเข้าชุด (สร้างชุดใหม่ถ้ายังไม่มี) คอลัมน์ที่ไม่รู้จักเป็นหัวข้อเทียบของชุด ตัวที่ไม่มีชุดเก็บไว้ในโน้ต
 export function importProducts(items) {
   let added = 0;
   let updated = 0;
+  let newSets = 0;
   store.batch(() => {
     const all = store.all('products');
     const byCode = new Map(all.filter((p) => p.code).map((p) => [codeKey(p.code), p.id]));
     const byName = new Map(all.filter((p) => !p.code).map((p) => [codeKey(p.name), p.id]));
-    for (const it of items) {
+    for (const raw of items) {
+      const { set: setName, extra = {}, ...it } = raw;
+      let extras = Object.entries(extra).filter(([, v]) => v);
+      if (setName) {
+        if (!findSet(setName)) newSets++;
+        const s = ensureSet(setName);
+        it.setId = s.id;
+        it.values = Object.fromEntries(extras.map(([k, v]) => [ensureField(s.id, k), v]));
+        extras = [];
+      }
+      if (extras.length) it.note = [it.note, ...extras.map(([k, v]) => `${k}: ${v}`)].filter(Boolean).join('\n');
       const map = it.code ? byCode : byName;
       const key = codeKey(it.code || it.name);
       const id = map.get(key);
       if (id) {
-        store.patch('products', id, Object.fromEntries(Object.entries(it).filter(([, v]) => v)));
+        const cur = store.get('products', id);
+        const fields = Object.fromEntries(Object.entries(it).filter(([k, v]) => v && k !== 'values'));
+        if (it.setId) fields.values = { ...(cur.setId === it.setId ? cur.values : {}), ...it.values };
+        store.patch('products', id, fields);
         updated++;
       } else {
-        map.set(key, store.put('products', { group: '', look: '', use: '', note: '', similar: [], ...it, createdAt: Date.now() }).id);
+        map.set(key, store.put('products', { group: '', look: '', use: '', note: '', similar: [], setId: '', values: {}, ...it, createdAt: Date.now() }).id);
         added++;
       }
     }
+    for (const s of sets()) tidySimilar(s.id);
   });
-  return { added, updated };
+  return { added, updated, newSets };
 }
 
 // ---------- ควิซ ----------
@@ -152,7 +289,8 @@ function question(p, all) {
     // ตัวลวง: คำตอบต้องต่างกัน และโจทย์ต้องไม่ตรงกับตัวลวงด้วย ไม่งั้นถูกได้หลายข้อ
     const seen = new Set([p[q.to]]);
     const wrong = [];
-    const near = new Set(p.similar || []);
+    // ตัวลวงเอาจากชุดเดียวกันและตัวที่คล้ายกันก่อน
+    const near = new Set([...(p.similar || []), ...all.filter((o) => p.setId && o.setId === p.setId).map((o) => o.id)]);
     const pool = shuffle(all.filter((o) => o.id !== p.id)).sort((a, b) => near.has(b.id) - near.has(a.id) || ((b.group || '') === (p.group || '')) - ((a.group || '') === (p.group || '')));
     const taken = new Set(all.filter((o) => o.id !== p.id && o[q.from] === p[q.from]).map((o) => o[q.to]));
     for (const o of pool) {
@@ -168,12 +306,46 @@ function question(p, all) {
   return null;
 }
 
+// โจทย์ในชุดเดียวกัน: แยกรุ่นจากหัวข้อที่ต่างกัน ตัวลวงมาจากชุดเดียวกันทั้งหมด
+function setQuestion(p, all) {
+  const s = setOf(p);
+  if (!s) return null;
+  const others = all.filter((o) => o.setId === s.id && o.id !== p.id);
+  if (!others.length) return null;
+  // ชื่อซ้ำกันในชุด ต่อท้ายด้วยรหัสให้แยกออก
+  const count = new Map();
+  for (const o of [p, ...others]) count.set(norm(o.name), (count.get(norm(o.name)) || 0) + 1);
+  const label = (o) => (count.get(norm(o.name)) > 1 && o.code ? `${o.name} (${o.code})` : o.name);
+  for (const f of shuffle(s.fields || [])) {
+    const v = String(p.values?.[f.id] || '').trim();
+    // ตัวอื่นในชุดมีค่าเดียวกัน แยกด้วยหัวข้อนี้ไม่ได้
+    if (!v || others.some((o) => norm(o.values?.[f.id]) === norm(v))) continue;
+    if (Math.random() < 0.5) {
+      // ตัวไหนมีค่านี้ (ชื่อตัวลวงต้องไม่ซ้ำกับคำตอบ ไม่งั้นแยกไม่ออก)
+      const wrong = shuffle(others.filter((o) => label(o) !== label(p))).slice(0, 3);
+      if (wrong.length) return { product: p, ask: `ชุด "${s.name}" ตัวไหนมี${f.name}แบบนี้`, prompt: v, image: false, choices: shuffle([p, ...wrong]).map((o) => ({ id: o.id, text: label(o) })) };
+    }
+    // ตัวนี้มีค่าอะไร
+    const seen = new Set([norm(v)]);
+    const wrong = [];
+    for (const o of shuffle(others)) {
+      const ov = String(o.values?.[f.id] || '').trim();
+      if (!ov || seen.has(norm(ov))) continue;
+      seen.add(norm(ov));
+      wrong.push({ id: o.id, text: ov });
+      if (wrong.length === 3) break;
+    }
+    if (wrong.length) return { product: p, ask: `${f.name}ของตัวนี้คือ`, prompt: label(p), image: false, choices: shuffle([{ id: p.id, text: v }, ...wrong]) };
+  }
+  return null;
+}
+
 export function makeQuiz(n = 8) {
   const all = products();
   const ranked = all.map((p) => ({ p, k: Math.random() ** (1 / weight(p)) })).sort((a, b) => b.k - a.k);
   const out = [];
   for (const { p } of ranked) {
-    const q = question(p, all);
+    const q = (p.setId && Math.random() < 0.6 && setQuestion(p, all)) || question(p, all) || setQuestion(p, all);
     if (q) out.push(q);
     if (out.length >= n) break;
   }
@@ -185,6 +357,76 @@ export function recordAnswer(id, ok) {
   if (!p) return;
   const s = p.stat || {};
   store.patch('products', id, { stat: { right: (s.right || 0) + (ok ? 1 : 0), wrong: (s.wrong || 0) + (ok ? 0 : 1), last: today() } }, { silent: true });
+}
+
+// ---------- โปรแกรมและที่มาข้อมูล ----------
+
+// ชนิดของกล่องในแผนผัง ทุกชนิดเก็บใน programs (ไม่มี kind = โปรแกรม)
+export const KINDS = {
+  program: { icon: '🖥️', name: 'โปรแกรม' },
+  file: { icon: '📊', name: 'ไฟล์ / ชีต' },
+  db: { icon: '🗄️', name: 'ฐานข้อมูล / ตาราง' },
+  person: { icon: '👤', name: 'คน / แผนก' },
+  outside: { icon: '🌐', name: 'ระบบภายนอก / เว็บ' },
+  paper: { icon: '✍️', name: 'เอกสาร / คีย์มือ' },
+};
+export const kindOf = (p) => (p && KINDS[p.kind] ? p.kind : 'program');
+export const nodeIcon = (p) => p?.icon || KINDS[kindOf(p)].icon;
+
+// เดาชนิดจากชื่อที่พิมพ์ ใช้เป็นค่าเริ่มต้นตอนสร้างการ์ดใหม่
+export function guessKind(name) {
+  const s = norm(name);
+  if (/\.(xlsx?|xlsm|csv)$|excel|ชีต|sheet/.test(s)) return 'file';
+  if (/^(คุณ|พี่|น้อง|แผนก|ฝ่าย|ทีม)/.test(s)) return 'person';
+  if (/^https?:|www\.|\.com|\.co\.th|เว็บ/.test(s)) return 'outside';
+  if (/ฐานข้อมูล|database|^db\b|ตาราง|sql/.test(s)) return 'db';
+  if (/ใบ|แบบฟอร์ม|เอกสาร|กระดาษ/.test(s)) return 'paper';
+  return 'program';
+}
+
+export const HOW = ['อัตโนมัติ', 'Export / Import ไฟล์', 'คัดลอกวาง', 'อีเมล / แชต', 'คนคีย์'];
+export const WHEN = ['ทุกวัน', 'ทุกเช้า', 'ทุกสัปดาห์', 'สิ้นเดือน', 'เมื่อมีงาน', 'ตลอดเวลา'];
+
+export const findProgram = (name, except) => (norm(name) && programs().find((p) => p.id !== except && norm(p.name) === norm(name))) || null;
+
+// เส้นที่ชี้เข้ามา / ออกไป พร้อมการ์ดอีกฝั่ง (node)
+export const incoming = (id) => programs().flatMap((o) => (o.id === id ? [] : (o.links || []).filter((l) => l.to === id).map((l) => ({ ...l, node: o }))));
+export const outgoing = (p) => (p.links || []).map((l) => ({ ...l, node: store.get('programs', l.to) })).filter((l) => l.node && l.to !== p.id);
+
+const DETAIL = ['label', 'part', 'how', 'when'];
+const detail = (r) => Object.fromEntries(DETAIL.map((k) => [k, String(r[k] || '').trim()]).filter(([, v]) => v));
+
+// บันทึกการ์ดพร้อมเส้นเชื่อมทั้งสองฝั่ง ชื่อที่พิมพ์แล้วยังไม่มีในแอปจะได้การ์ดเปล่า (stub)
+// ins / outs: [{ name, kind, label, part, how, when }]  คืน { saved, created }
+export function saveProgram(rec, ins, outs) {
+  const id = rec.id || uid();
+  let saved;
+  let created = 0;
+  store.batch(() => {
+    const idOf = (r) => {
+      const name = String(r.name || '').trim();
+      if (!name || norm(name) === norm(rec.name)) return null;
+      const found = findProgram(name, id);
+      if (found) return found.id;
+      const kind = KINDS[r.kind] ? r.kind : 'program';
+      created++;
+      return store.put('programs', { name, kind, icon: KINDS[kind].icon, does: '', where: '', steps: '', issues: '', mine: false, links: [], stub: true, createdAt: Date.now() }).id;
+    };
+    const links = outs.map((r) => ({ to: idOf(r), ...detail(r) })).filter((l) => l.to);
+    saved = store.put('programs', { ...rec, id, links });
+    const want = new Map();
+    for (const r of ins) {
+      const from = idOf(r);
+      if (from) want.set(from, [...(want.get(from) || []), { to: id, ...detail(r) }]);
+    }
+    for (const o of store.all('programs')) {
+      if (o.id === id) continue;
+      const had = (o.links || []).filter((l) => l.to === id);
+      const now = want.get(o.id) || [];
+      if (JSON.stringify(had) !== JSON.stringify(now)) store.patch('programs', o.id, { links: [...(o.links || []).filter((l) => l.to !== id), ...now] });
+    }
+  });
+  return { saved, created };
 }
 
 // ---------- แผนผังโปรแกรม ----------
