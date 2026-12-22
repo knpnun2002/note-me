@@ -839,6 +839,7 @@ export function openTask(t) {
   };
   openSheet({
     title: where(),
+    guard: '[data-subform] input',
     body: '<div data-task></div>',
     onMount(sheet, close) {
       const box = sheet.querySelector('[data-task]');
@@ -1101,6 +1102,7 @@ function sectionMenu(s) {
 function openStats() {
   openSheet({
     title: 'ความคืบหน้า',
+    guard: false,
     body: '<div data-stats></div>',
     onMount(sheet) {
       const box = sheet.querySelector('[data-stats]');

@@ -236,6 +236,11 @@ export function batch(fn, opts) {
   }
 }
 
+// วาดหน้าจอใหม่ ทั้งที่ข้อมูลไม่ได้เปลี่ยน (หลังปิดหน้าที่บันทึกแบบเงียบ)
+export const redraw = () => {
+  for (const fn of listeners) fn({ viewOnly: true });
+};
+
 export const settings = () => doc.settings.app;
 export const setSettings = (fields, opts) => patch('settings', 'app', fields, opts);
 

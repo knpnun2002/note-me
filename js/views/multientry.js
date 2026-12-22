@@ -81,6 +81,7 @@ export function reviewEntries(parsed) {
   const items = parsed.map(fillDefaults);
   openSheet({
     title: 'ตรวจก่อนบันทึก',
+    unsaved: true,
     body: `<form class="form" novalidate>
       <p class="muted small entry-total" data-total></p>
       <div class="entry-list" data-list></div>

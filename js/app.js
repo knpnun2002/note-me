@@ -15,6 +15,7 @@ import * as more from './views/more.js';
 import { mountTimerBar } from './views/focus.js';
 import { onTimer } from './timer.js';
 import { onPrivacy, initPrivacy } from './privacy.js';
+import './emoji.js';
 
 const ROUTES = {
   home: { view: dashboard, label: 'หน้าหลัก', icon: 'home' },
@@ -63,6 +64,8 @@ function render() {
 }
 
 async function start() {
+  // รีเฟรชระหว่างเปิดหน้าเต็มจอค้างไว้ หน้านั้นปิดไปแล้ว
+  if (history.state?.page) history.replaceState(null, '');
   await store.load();
   const redirect = sync.handleRedirect();
   L.generateRecurring();

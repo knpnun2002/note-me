@@ -50,6 +50,18 @@ const PATHS = {
   search: '<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/>',
   eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>',
   eyeoff: '<path d="M10 5.7a9 9 0 0 1 2-.2c6 0 9.5 6.5 9.5 6.5a17 17 0 0 1-2.6 3.4M6.5 7.2A16 16 0 0 0 2.5 12S6 18.5 12 18.5a9 9 0 0 0 4.6-1.3M10 10a3 3 0 0 0 4 4M4 4l16 16"/>',
+  heading: '<path d="M6 5v14M18 5v14M6 12h12"/>',
+  bold: '<path d="M7 5h6a3.5 3.5 0 0 1 0 7H7zM7 12h7a3.5 3.5 0 0 1 0 7H7z"/>',
+  olist: '<path d="M10 6h11M10 12h11M10 18h11M4 4.5 5.5 4v4M4 11h2.2L4 14h2.4M4 17h2.3L5 18.7a1 1 0 1 1-1 1.6"/>',
+  bulb: '<path d="M9 17.5h6M10 21h4M12 3a6 6 0 0 0-3.6 10.8c.6.5.9 1.1.9 1.9v.3h5.4v-.3c0-.8.3-1.4.9-1.9A6 6 0 0 0 12 3z"/>',
+  help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.6 2.2c-.7.4-1.1.9-1.1 1.8M12 16.5h.01"/>',
+  smile: '<circle cx="12" cy="12" r="9"/><path d="M8.5 14.5a4.5 4.5 0 0 0 7 0M9 9.5h.01M15 9.5h.01"/>',
+  palette: '<path d="M12 3a9 9 0 1 0 0 18c1.2 0 1.8-.8 1.8-1.7 0-1.2-1-1.5-1-2.6 0-.9.8-1.7 1.8-1.7H17a4 4 0 0 0 4-4c0-4.4-4-8-9-8z"/><path d="M7.5 11.5h.01M10 7.5h.01M14.5 7.5h.01M17 11h.01"/>',
+  text: '<path d="M5 6h14M12 6v13"/>',
+  undo: '<path d="M8 5 4 9l4 4"/><path d="M4 9h10a5.5 5.5 0 0 1 0 11h-3"/>',
+  redo: '<path d="m16 5 4 4-4 4"/><path d="M20 9H10a5.5 5.5 0 0 0 0 11h3"/>',
+  indent: '<path d="M4 5h16M11 10h9M11 14h9M4 19h16M4 9.5l3 2.5-3 2.5"/>',
+  outdent: '<path d="M4 5h16M11 10h9M11 14h9M4 19h16M7 9.5 4 12l3 2.5"/>',
   receipt: '<path d="M6 3h12v18l-2-1.5-2 1.5-2-1.5-2 1.5-2-1.5-2 1.5z"/><path d="M9 8h6M9 12h6"/>',
 };
 
@@ -63,9 +75,31 @@ export const eyeButton = (cls = 'icon-btn', size = 22) =>
 
 // ---------- Sheet (ล่างจอบนมือถือ, กลางจอบนคอม) ----------
 
-const openSheets = [];
+// ชั้นที่เปิดซ้อนกันอยู่ (sheet และหน้าเต็มจอ) ตัวท้ายคือชั้นบนสุด: { dismiss, dirty }
+const layers = [];
+export const topLayer = () => layers[layers.length - 1];
+export function pushLayer(layer) {
+  layers.push(layer);
+  document.body.classList.add('no-scroll');
+}
+export function dropLayer(layer) {
+  const i = layers.indexOf(layer);
+  if (i >= 0) layers.splice(i, 1);
+  if (!layers.length) document.body.classList.remove('no-scroll');
+}
 
-export function openSheet({ title, body, onMount, onClose }) {
+// ช่องพิมพ์ที่ผู้ใช้แก้แล้วยังไม่ได้บันทึก (ช่องค้นหาไม่นับ) ค่าเทียบกับตอนที่ช่องถูกวาด
+// data-typed: สิ่งที่พิมพ์แล้วกลายเป็นป้าย ไม่ได้อยู่ในช่องพิมพ์แล้ว
+const TEXT_FIELDS = 'textarea:not([readonly]), input:not([type]), input[type=text], input[type=number], input[type=url], input[type=tel], input[type=email]';
+function hasUnsaved(sheet, guard) {
+  if (guard === false) return false;
+  return !!sheet.querySelector('[data-typed]') || [...sheet.querySelectorAll(guard || TEXT_FIELDS)].some((el) => el.dataset.edited !== undefined && el.value.trim() !== el.defaultValue.trim());
+}
+
+// ปิดเอง (แตะนอกกรอบ ปุ่มปิด Esc ปุ่มย้อนกลับ) ทั้งที่พิมพ์ค้างไว้: ถามก่อน ข้อความจะได้ไม่หาย
+// guard: ตัวเลือกช่องที่ต้องเฝ้า สำหรับหน้าต่างที่บันทึกทันทีที่แก้ (false = ไม่ต้องถาม)
+// unsaved: เนื้อหาที่เปิดมายังไม่ได้บันทึก แม้ยังไม่ได้พิมพ์อะไรเพิ่ม
+export function openSheet({ title, body, onMount, onClose, guard, unsaved = false }) {
   const wrap = document.createElement('div');
   wrap.className = 'sheet-wrap';
   wrap.innerHTML = `
@@ -78,43 +112,118 @@ export function openSheet({ title, body, onMount, onClose }) {
       <div class="sheet-body">${body}</div>
     </div>`;
   document.body.append(wrap);
-  document.body.classList.add('no-scroll');
   requestAnimationFrame(() => wrap.classList.add('open'));
+  const sheet = wrap.querySelector('.sheet');
 
   let closed = false;
+  let asking = false;
   const close = () => {
     if (closed) return;
     closed = true;
-    openSheets.splice(openSheets.indexOf(close), 1);
+    dropLayer(layer);
     wrap.classList.remove('open');
     setTimeout(() => wrap.remove(), 220);
-    if (!openSheets.length) document.body.classList.remove('no-scroll');
     onClose?.();
   };
-  openSheets.push(close);
+  const dirty = () => !closed && (unsaved || hasUnsaved(sheet, guard));
+  const dismiss = async () => {
+    // ช่องที่บันทึกตอนพิมพ์เสร็จ ให้บันทึกก่อนปิด
+    if (sheet.contains(document.activeElement)) document.activeElement.blur();
+    if (asking) return;
+    if (!dirty()) return close();
+    asking = true;
+    const drop = await confirmBox('มีข้อความที่ยังไม่ได้บันทึก ถ้าปิดตอนนี้จะหายไป', { title: 'ยังไม่ได้บันทึก', ok: 'ทิ้งข้อความ', cancel: 'เขียนต่อ', danger: true });
+    asking = false;
+    if (drop) close();
+  };
+  const layer = { dismiss, dirty };
+  pushLayer(layer);
 
+  sheet.addEventListener('input', (e) => (e.target.dataset.edited = ''), true);
   wrap.addEventListener('click', (e) => {
-    if (e.target.closest('[data-close]') || e.target.classList.contains('sheet-backdrop')) close();
+    if (e.target.closest('[data-close]') || e.target.classList.contains('sheet-backdrop')) dismiss();
   });
-  const sheet = wrap.querySelector('.sheet');
   onMount?.(sheet, close);
   const auto = sheet.querySelector('[autofocus]');
   if (auto && matchMedia('(hover: hover)').matches) auto.focus();
   return close;
 }
 
+// ---------- หน้าเต็มจอ (จดโน้ต) บันทึกเองตลอด จึงปิดได้โดยไม่ต้องถาม ----------
+// ปุ่มย้อนกลับของเบราว์เซอร์และการปัดขอบจอบน iPhone = ปิดหน้านี้ ไม่ใช่ออกจากหน้าเดิม
+
+export function openPage({ label, body, onMount, onClose }) {
+  const el = document.createElement('div');
+  el.className = 'page';
+  el.setAttribute('role', 'dialog');
+  el.setAttribute('aria-modal', 'true');
+  el.setAttribute('aria-label', label);
+  el.innerHTML = body;
+  document.body.append(el);
+
+  // คีย์บอร์ดมือถือบังครึ่งล่างของจอ: ย่อหน้าให้เหลือเท่าส่วนที่มองเห็น แถบเครื่องมือจะได้ลอยอยู่เหนือคีย์บอร์ด
+  const vv = window.visualViewport;
+  const fit = () => {
+    if (!vv || vv.scale > 1.01) return;
+    el.style.height = `${vv.height}px`;
+    el.style.top = `${vv.offsetTop}px`;
+    el.classList.toggle('kb', innerHeight - vv.height > 120);
+    el.dispatchEvent(new Event('fit'));
+  };
+
+  let closed = false;
+  let after;
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    removeEventListener('popstate', back);
+    vv?.removeEventListener('resize', fit);
+    vv?.removeEventListener('scroll', fit);
+    dropLayer(layer);
+    onClose?.();
+    el.remove();
+    after?.();
+  };
+  const back = () => {
+    if (topLayer() === layer) return close();
+    // มีหน้าต่างเล็กเปิดทับอยู่ ปิดอันนั้นก่อน
+    history.pushState({ page: true }, '');
+    topLayer()?.dismiss();
+  };
+  // then: ทำต่อหลังปิดแล้ว (เช่นเปิดหน้าต่างอื่นแทน)
+  const dismiss = (then) => {
+    after = then;
+    if (!history.state?.page) return close();
+    history.back();
+    setTimeout(close, 400);
+  };
+  const layer = { dismiss, dirty: () => false };
+  pushLayer(layer);
+  history.pushState({ page: true }, '');
+  addEventListener('popstate', back);
+  vv?.addEventListener('resize', fit);
+  vv?.addEventListener('scroll', fit);
+  fit();
+  onMount?.(el, dismiss);
+  return dismiss;
+}
+
 addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && openSheets.length) openSheets[openSheets.length - 1]();
+  if (e.key === 'Escape' && !e.defaultPrevented) topLayer()?.dismiss();
+});
+// ปิดแท็บหรือรีเฟรชบนคอมทั้งที่พิมพ์ค้างไว้
+addEventListener('beforeunload', (e) => {
+  if (layers.some((l) => l.dirty())) e.preventDefault();
 });
 
-export function confirmBox(message, { ok = 'ยืนยัน', danger = false } = {}) {
+export function confirmBox(message, { title = 'ยืนยัน', ok = 'ยืนยัน', cancel = 'ยกเลิก', danger = false } = {}) {
   return new Promise((resolve) => {
     let answered = false;
     openSheet({
-      title: 'ยืนยัน',
+      title,
       body: `<p class="confirm-text">${esc(message)}</p>
         <div class="sheet-actions">
-          <button type="button" class="btn" data-close>ยกเลิก</button>
+          <button type="button" class="btn" data-close>${esc(cancel)}</button>
           <button type="button" class="btn ${danger ? 'btn-danger' : 'btn-primary'}" data-ok>${esc(ok)}</button>
         </div>`,
       onMount(el, close) {

@@ -296,7 +296,7 @@ function linkCard(dir, l = {}) {
   </div>`;
 }
 
-const roleChip = (r) => `<span class="role-chip" data-role="${esc(r)}">${esc(r)}<button type="button" data-del-role aria-label="ลบตำแหน่ง ${esc(r)}">${icon('x', 14)}</button></span>`;
+const roleChip = (r, typed = false) => `<span class="role-chip" data-role="${esc(r)}" ${typed ? 'data-typed' : ''}>${esc(r)}<button type="button" data-del-role aria-label="ลบตำแหน่ง ${esc(r)}">${icon('x', 14)}</button></span>`;
 
 // แถว "ใครใช้": แผนก + ตำแหน่ง (หลายตำแหน่ง) + ใช้ทำอะไร
 function userCard(u = {}) {
@@ -305,7 +305,7 @@ function userCard(u = {}) {
       <input data-dept list="dept-names" value="${esc(u.node?.name || '')}" placeholder="แผนก เช่น ฝ่ายการตลาด" maxlength="60" aria-label="แผนก">
       <button type="button" class="icon-btn sm" data-del-user aria-label="ลบแผนกนี้">${icon('x', 16)}</button></div>
     <span class="link-new" hidden>ยังไม่มีในแอป จะสร้างการ์ดแผนกให้</span>
-    <div class="role-box">${(u.roles || []).map(roleChip).join('')}<input data-role-input list="role-names" placeholder="+ ตำแหน่ง เช่น Content Creator" maxlength="40" aria-label="เพิ่มตำแหน่ง" enterkeyhint="done"></div>
+    <div class="role-box">${(u.roles || []).map((r) => roleChip(r)).join('')}<input data-role-input list="role-names" placeholder="+ ตำแหน่ง เช่น Content Creator" maxlength="40" aria-label="เพิ่มตำแหน่ง" enterkeyhint="done"></div>
     <input data-use value="${esc(u.use || '')}" placeholder="ตำแหน่งเหล่านี้ใช้ทำอะไร (ถ้ามี)" maxlength="120" aria-label="ใช้ทำอะไร">
   </div>`;
 }
@@ -343,7 +343,7 @@ export function editProgram(p) {
     body: `<form class="form" novalidate>
       <label class="field"><span>ชนิด</span><select name="kind">${kindOptions(kind)}</select></label>
       <div class="field"><span>ไอคอนและชื่อ</span><div class="name-row">
-        <input class="emoji-input" name="icon" value="${esc(W.nodeIcon(p))}" maxlength="8" aria-label="ไอคอน">
+        <input class="emoji-input" name="icon" value="${esc(W.nodeIcon(p))}" readonly aria-label="ไอคอน">
         <input name="name" value="${esc(p.name)}" maxlength="60" aria-label="ชื่อ" autofocus></div></div>
       <label class="field"><span data-l="does">${label(kind, 'does')}</span><textarea name="does" rows="2" placeholder="อธิบายสั้นๆ แบบที่เล่าให้คนใหม่ฟัง">${esc(p.does)}</textarea></label>
       <label class="field"><span data-l="where">${label(kind, 'where')}</span><input name="where" value="${esc(p.where)}"></label>
@@ -408,7 +408,7 @@ export function editProgram(p) {
         for (const r of input.value.split(/[,،]/).map((x) => x.trim()).filter(Boolean)) {
           if (have.has(r.toLowerCase())) continue;
           have.add(r.toLowerCase());
-          input.insertAdjacentHTML('beforebegin', roleChip(r));
+          input.insertAdjacentHTML('beforebegin', roleChip(r, true));
         }
         input.value = '';
       };

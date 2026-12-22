@@ -129,7 +129,7 @@ function editArea(a) {
   openSheet({
     title: 'แก้ไขด้าน',
     body: `<form class="form" novalidate>
-      <div class="field"><span>ไอคอนและชื่อ</span><div class="name-row"><input class="emoji-input" name="icon" value="${esc(a.icon)}" maxlength="8" aria-label="ไอคอน"><input name="name" value="${esc(a.name)}" maxlength="30" aria-label="ชื่อด้าน"></div></div>
+      <div class="field"><span>ไอคอนและชื่อ</span><div class="name-row"><input class="emoji-input" name="icon" value="${esc(a.icon)}" readonly aria-label="ไอคอน"><input name="name" value="${esc(a.name)}" maxlength="30" aria-label="ชื่อด้าน"></div></div>
       <div class="field"><span>สี</span>${colorPicker(COLORS, a.color)}</div>
       <div class="sheet-actions"><button class="btn btn-primary grow">บันทึก</button></div></form>`,
     onMount(sheet, close) {
@@ -272,6 +272,7 @@ function editLifeGoal(g, areaId = '') {
 function openLifeGoal(id) {
   openSheet({
     title: 'เป้าหมายชีวิต',
+    guard: '[data-new] input',
     body: '<div data-goal></div>',
     onMount(sheet, close) {
       const box = sheet.querySelector('[data-goal]');

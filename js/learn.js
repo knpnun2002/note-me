@@ -1,12 +1,13 @@
 // คลังความรู้: แปลงสรุปจาก Claude / Gemini เป็นโน้ต, ทบทวนตามรอบ และติ๊กกิจวัตรให้เอง
 //
 // subject:   { name, icon, color, style, needsCheck, aliases: [], claude, gemini (ลิงก์ห้องเรียน), areaId? }
-// knowledge: { title, subjectId, body, cards: [{ q, a }], source: 'claude'|'gemini'|'self',
+// knowledge: { title, icon, subjectId, body (รูปแบบใน blocks.js), cards: [{ q, a, at }], source: 'claude'|'gemini'|'self',
 //              checked, date, createdAt, step (ผ่านมาแล้วกี่รอบ), due (วันทบทวนถัดไป, '' = จบแล้ว) }
 // session:   { kind: 'study'|'focus', date, minutes, subjectId?, taskId?, title, at }
 
 import * as store from './store.js';
 import * as L from './logic.js';
+import * as B from './blocks.js';
 import { today, addDays } from './utils.js';
 
 export const STEPS = [1, 3, 7, 14];
@@ -63,6 +64,14 @@ const LABEL_OF = new Map(LABELS.flatMap(([key, names]) => names.map((n) => [n.to
 const NAMES = [...LABEL_OF.keys()].sort((a, b) => b.length - a.length).map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
 const LABEL_RE = new RegExp(`^(${NAMES.join('|')})\\s*(?:ที่|ข้อ)?\\s*[\\d๐-๙]*\\s*[:：]\\s*(.*)$`, 'i');
 
+// ข้อความหลังชื่อช่อง โดยเก็บตัวหนาในเนื้อหาไว้ ("**สรุป:** ราคา **ขาย**" เหลือ "ราคา **ขาย**")
+function valueOf(raw) {
+  const v = raw.slice(raw.search(/[:：]/) + 1).replace(/__/g, '').trim();
+  if (v.split('**').length % 2) return v;
+  // เครื่องหมายที่เหลือค้างจากชื่อช่อง
+  return (v.startsWith('**') ? v.slice(2) : v.replace(/\*\*(?!.*\*\*)/, '')).trim();
+}
+
 // ตัดเครื่องหมาย markdown รอบชื่อช่อง เช่น "- **หัวข้อ:** xxx"
 const cleanLine = (line) => line.replace(/^[\s>#*\-•]+(?=\S)/, '').replace(/\*\*|__/g, '').trim();
 
@@ -75,13 +84,12 @@ function parseBlock(text) {
     if (m) {
       found++;
       const key = LABEL_OF.get(m[1].toLowerCase());
-      const value = m[2].trim();
+      const value = key === 'title' || key === 'subject' ? m[2].trim() : valueOf(raw);
       cur = key;
       if (key === 'title' || key === 'subject') out[key] = value;
       else if (key === 'body') value && out.body.push(value);
       else if (key === 'extra') {
-        if (value) out.body.push(`${m[1]}: ${value}`);
-        else out.body.push(`${m[1]}:`);
+        out.body.push(`**${m[1]}:**${value ? ` ${value}` : ''}`);
         cur = 'body';
       } else if (key === 'q') out.cards.push({ q: value, a: '' });
       else if (key === 'a') {
@@ -93,19 +101,19 @@ function parseBlock(text) {
       }
       continue;
     }
-    const line = raw.replace(/\*\*|__/g, '').trimEnd();
+    const line = raw.replace(/__/g, '').trimEnd();
     if (!line.trim()) {
       if (cur === 'body' && out.body.length) out.body.push('');
       continue;
     }
-    if (cur === 'title' || cur === 'subject') out[cur] = out[cur] ? `${out[cur]} ${line.trim()}` : line.trim();
+    if (cur === 'title' || cur === 'subject') out[cur] = `${out[cur]} ${line.replace(/\*\*/g, '')}`.trim();
     else if (cur === 'q') {
       const c = out.cards[out.cards.length - 1];
       c.q = [c.q, line.trim()].filter(Boolean).join('\n');
     } else if (cur === 'a') out.last.a = [out.last.a, line.trim()].filter(Boolean).join('\n');
     else out.body.push(line);
   }
-  const body = out.body.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  const body = B.tidy(out.body.join('\n').replace(/\n{3,}/g, '\n\n').trim());
   const cards = out.cards.map((c) => ({ q: c.q.trim(), a: c.a.trim() })).filter((c) => c.q && c.a);
   // คำถามที่ไม่มีคำตอบ (หรือกลับกัน) ไม่ทิ้ง เก็บไว้ในเนื้อหาแทน
   const loose = out.cards.filter((c) => !(c.q.trim() && c.a.trim()) && (c.q + c.a).trim()).map((c) => `คำถามที่ยังไม่ครบ: ${c.q || c.a}`);
@@ -135,15 +143,21 @@ export function parseNotes(input, fallbackSubject = '') {
     if (structured) out.push({ title: p.title, subjectId: matchSubject(p.subject) || fallbackSubject, body: p.body, cards: p.cards, structured });
     else {
       const first = cleanLine(piece.trim().split('\n')[0]).slice(0, 80);
-      out.push({ title: first, subjectId: matchSubject(p.subject) || fallbackSubject, body: piece.trim(), cards: p.cards, structured });
+      out.push({ title: first, subjectId: matchSubject(p.subject) || fallbackSubject, body: B.tidy(piece.trim()), cards: p.cards, structured });
     }
   }
   return out;
 }
 
-export const sameNote = (n) => notes().find((x) => x.title === n.title && (x.body || '') === n.body && (x.subjectId || '') === (n.subjectId || ''));
+export const sameNote = (n) => {
+  const body = B.plain(n.body);
+  return notes().find((x) => x.title === n.title && (x.subjectId || '') === (n.subjectId || '') && B.plain(x.body) === body);
+};
 
-export function addNote(n) {
+// ชื่อที่แสดง: ยังไม่ได้ใส่หัวข้อ ใช้บรรทัดแรกของเนื้อหา
+export const titleOf = (n) => n.title || B.plain(n.body).split('\n')[0].slice(0, 80) || n.cards?.[0]?.q || 'ไม่มีหัวข้อ';
+
+export function addNote(n, opts) {
   const date = today();
   return store.put('knowledge', {
     ...n,
@@ -152,14 +166,17 @@ export function addNote(n) {
     step: 0,
     due: addDays(date, STEPS[0]),
     createdAt: n.createdAt || Date.now(),
-  });
+  }, opts);
 }
 
 // ---------- ทบทวน ----------
 
 export const dueNotes = () => notes().filter((n) => n.due && n.due <= today()).sort((a, b) => a.due.localeCompare(b.due));
-// ไม่มีคำถาม: ใช้หัวข้อเป็นคำถาม เนื้อหาเป็นคำตอบ
-export const cardsOf = (n) => (n.cards?.length ? n.cards : [{ q: n.title, a: n.body || '(ยังไม่มีเนื้อหา)' }]);
+// ไม่มีคำถาม (หรือยังเขียนไม่ครบคู่): ใช้หัวข้อเป็นคำถาม เนื้อหาเป็นคำตอบ
+export const cardsOf = (n) => {
+  const ready = (n.cards || []).filter((c) => c.q && c.a);
+  return ready.length ? ready : [{ q: titleOf(n), a: n.body || '(ยังไม่มีเนื้อหา)' }];
+};
 
 // จำได้ = ไปรอบถัดไป, จำไม่ได้ = เริ่มนับใหม่พรุ่งนี้
 export function reviewed(id, ok) {

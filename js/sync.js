@@ -388,7 +388,7 @@ export function init(redirectResult) {
   if (!isConnected()) return setStatus('off');
 
   store.subscribe((opts) => {
-    if (!opts.fromSync) syncSoon();
+    if (!opts.fromSync && !opts.viewOnly) syncSoon();
   });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && Date.now() - (lastSync() || 0) > 30_000) sync();
