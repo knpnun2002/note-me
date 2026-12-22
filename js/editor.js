@@ -3,6 +3,9 @@
 // ส่วนที่ข้ามบล็อก (ขึ้นบรรทัด รวมบรรทัด ลบหลายบรรทัด วาง) จัดการเองเพื่อให้โครงไม่พัง
 //
 // ตำแหน่งในเอกสาร = [ลำดับบล็อก, ตัวอักษรที่] และช่วงที่เลือก = { a: เริ่ม, z: จบ }
+//
+// steps: true = รายการขั้นตอน ทุกบรรทัดเป็นข้อที่นับเลขเอง (วิธีใช้โปรแกรม)
+//   ข้อที่พาไปการ์ดอื่นมี data-to = id ปลายทาง ป้ายชื่อท้ายข้อวาดด้วย CSS จาก data-go จึงไม่กวนเคอร์เซอร์
 
 import * as B from './blocks.js';
 import { esc } from './utils.js';
@@ -19,6 +22,7 @@ export const MENU = [
   ['todo', 'เช็กลิสต์', 'habits', 'todo check งาน ติ๊ก'],
   ['call', 'กล่องสี', 'bulb', 'callout box สำคัญ'],
   ['q', 'ถาม-ตอบ', 'help', 'question toggle quiz คำถาม ทบทวน'],
+  ['go', 'ไปโปรแกรมอื่น', 'link', 'link go program ลิงก์'],
   ['hr', 'เส้นคั่น', 'minus', 'divider line'],
   ['emoji', 'อิโมจิ', 'smile', 'emoji icon'],
   ['color', 'สี', 'palette', 'color highlight ไฮไลต์'],
@@ -26,6 +30,9 @@ export const MENU = [
 ];
 
 const len = (el) => el.textContent.length;
+const IN_STEPS = ['go', 'emoji', 'color'];
+// คำสั่งที่เปลี่ยนชนิดบรรทัด ใช้ในรายการขั้นตอนไม่ได้
+const SHAPES = ['h1', 'h2', 'head', 'ul', 'ol', 'todo', 'call', 'q', 'hr', 'in', 'out', 'box', 'plain'];
 
 // ข้อความใน element เป็นช่วงๆ พร้อมตัวหนาและสี
 function readSegs(el) {
@@ -48,7 +55,11 @@ function readSegs(el) {
   return B.mergeSegs(/^h/.test(el.dataset.t) ? out.map((g) => ({ ...g, b: false })) : out);
 }
 
-export function mountEditor(root, { onChange = () => {}, onSelect = () => {}, onBox = () => {}, onTop = () => {}, onTool = () => {} } = {}) {
+// qa: ใช้บล็อกถาม-ตอบได้ไหม  hint(ลำดับ, จำนวน): ข้อความจางในบรรทัดว่าง  goLabel(id): ชื่อการ์ดปลายทางของข้อ ('' = ไม่มีแล้ว)
+// onBottom: ออกทางด้านล่าง (ลูกศรลงที่บรรทัดสุดท้าย หรือ Enter บนข้อว่าง)  onGo(id): แตะป้ายท้ายข้อ
+export function mountEditor(root, { onChange = () => {}, onSelect = () => {}, onBox = () => {}, onTop = () => {}, onTool = () => {}, onBottom = null, onGo = () => {}, steps = false, qa = true, hint = null, goLabel = () => '' } = {}) {
+  const BASE = steps ? 'ol' : 'p';
+  const items = MENU.filter(([t]) => (steps ? IN_STEPS.includes(t) : t !== 'go' && (qa || t !== 'q')));
   root.contentEditable = 'true';
   root.setAttribute('role', 'textbox');
   root.setAttribute('aria-multiline', 'true');
@@ -74,7 +85,12 @@ export function mountEditor(root, { onChange = () => {}, onSelect = () => {}, on
     t.innerHTML = B.blockHtml(b);
     const el = t.content.firstElementChild;
     if (b.t === 'q') el.dataset.open = '1';
+    setGo(el, b.to);
     return el;
+  };
+  const setGo = (el, to) => {
+    if (to) el.dataset.to = to;
+    else delete el.dataset.to;
   };
 
   const readBlock = (el) => {
@@ -82,6 +98,7 @@ export function mountEditor(root, { onChange = () => {}, onSelect = () => {}, on
     const b = { t: d.t, x: d.t === 'hr' ? '' : B.segsToText(readSegs(el)) };
     if (d.i) b.i = Number(d.i);
     if (d.t === 'ol') b.n = Number(d.n) || 1;
+    if (d.to) b.to = d.to;
     if (d.t === 'todo') b.done = !!d.done;
     if (d.t === 'call') {
       if (d.box) b.c = d.box;
@@ -171,11 +188,24 @@ export function mountEditor(root, { onChange = () => {}, onSelect = () => {}, on
         }
         const text = n.textContent;
         if (!text.trim()) n.remove();
-        else n.replaceWith(make({ t: 'p', x: text }));
+        else n.replaceWith(make({ t: BASE, x: text }));
       }
       if (s && root.children.length) place({ a: [Math.min(s.a[0], root.children.length - 1), s.a[1]], z: [Math.min(s.a[0], root.children.length - 1), s.a[1]] }, false);
     }
-    if (!root.children.length || root.lastElementChild.dataset.t === 'hr') root.append(make({ t: 'p', x: '' }));
+    if (!root.children.length || root.lastElementChild.dataset.t === 'hr') root.append(make({ t: BASE, x: '' }));
+    if (steps)
+      for (const el of kids()) {
+        if (el.dataset.t !== 'ol') el.replaceWith(make({ t: 'ol', x: readBlock(el).x }));
+        else {
+          delete el.dataset.i;
+          const name = el.dataset.to && goLabel(el.dataset.to);
+          if (name) el.dataset.go = name;
+          else {
+            delete el.dataset.to;
+            delete el.dataset.go;
+          }
+        }
+      }
     let q = null;
     for (const el of kids()) {
       const t = el.dataset.t;
@@ -204,8 +234,8 @@ export function mountEditor(root, { onChange = () => {}, onSelect = () => {}, on
       const blank = !el.textContent;
       if (blank && !composing && !el.querySelector('br')) el.innerHTML = '<br>';
       el.classList.toggle('empty', blank);
-      const hint = HINT[t] || (els.length === 1 ? 'แตะแล้วพิมพ์ได้เลย' : 'พิมพ์ต่อ หรือพิมพ์ / เพื่อเลือกรูปแบบ');
-      if (el.dataset.hint !== hint) el.dataset.hint = hint;
+      const ghost = ((steps || (t === 'p' && els.length === 1)) && hint?.(k, els.length)) || HINT[t] || (els.length === 1 ? 'แตะแล้วพิมพ์ได้เลย' : 'พิมพ์ต่อ หรือพิมพ์ / เพื่อเลือกรูปแบบ');
+      if (el.dataset.hint !== ghost) el.dataset.hint = ghost;
     });
     B.markBoxes(els);
   }
@@ -233,6 +263,7 @@ export function mountEditor(root, { onChange = () => {}, onSelect = () => {}, on
   function render(list) {
     const nums = B.numbers(list);
     root.innerHTML = list.map((b, k) => B.blockHtml(b, nums[k])).join('');
+    if (steps) list.forEach((b, k) => setGo(at(k), b.to));
     refresh();
   }
 
@@ -268,8 +299,10 @@ export function mountEditor(root, { onChange = () => {}, onSelect = () => {}, on
     }
     const all = i === 0 && ao === 0 && j === root.children.length - 1 && zo === len(at(j));
     const segs = [...B.cutSegs(readSegs(first), 0, ao), ...B.cutSegs(readSegs(at(j)), zo)];
+    // ป้ายปลายทางอยู่ท้ายข้อ: เหลืออยู่ก็ต่อเมื่อท้ายข้อสุดท้ายไม่ได้ถูกลบ
+    setGo(first, zo < len(at(j)) && at(j).dataset.to);
     kids().slice(i + 1, j + 1).forEach((el) => el.remove());
-    if (all || first.dataset.t === 'hr') first.replaceWith(make({ t: 'p', x: B.segsToText(segs) }));
+    if (all || first.dataset.t === 'hr') first.replaceWith(make({ t: BASE, x: B.segsToText(segs) }));
     else write(first, segs);
     return s.a;
   }
@@ -309,7 +342,17 @@ export function mountEditor(root, { onChange = () => {}, onSelect = () => {}, on
       refresh();
       return done([i + 1, 0]);
     }
-    if (!len(el) && t !== 'p') {
+    if (steps && !len(el) && !b.to) {
+      // Enter บนข้อว่าง = จบรายการ ไปส่วนถัดไป
+      if (el.nextElementSibling) return done([i + 1, 0]);
+      if (i) {
+        el.remove();
+        saved = { a: end(), z: end() };
+        changed();
+      }
+      return onBottom?.();
+    }
+    if (!steps && !len(el) && t !== 'p') {
       // กด Enter บนบรรทัดเปล่า = ออกจากรายการหรือกล่อง
       if (b.i) el.dataset.i = b.i - 1;
       else if (t === 'a' && el.previousElementSibling?.dataset.t === 'q') el.after(make({ t: 'p', x: '' }));
@@ -317,12 +360,15 @@ export function mountEditor(root, { onChange = () => {}, onSelect = () => {}, on
       return done([t === 'a' && at(i).dataset.t === 'a' ? i + 1 : i, 0]);
     }
     const segs = readSegs(el);
-    const next = { ...b, t: /^h/.test(t) ? 'p' : t, done: false };
+    // ป้ายปลายทางไปกับข้อความส่วนท้าย
+    const next = { ...b, t: /^h/.test(t) ? 'p' : t, done: false, to: o < len(el) ? b.to : '' };
     if (o === 0 && len(el)) {
+      delete next.to;
       el.before(make({ ...next, x: '' }));
       return done([i + 1, 0]);
     }
     write(el, B.cutSegs(segs, 0, o));
+    if (next.to) setGo(el, '');
     el.after(make({ ...next, x: B.segsToText(B.cutSegs(segs, o)) }));
     done([i + 1, 0]);
   }
@@ -333,6 +379,19 @@ export function mountEditor(root, { onChange = () => {}, onSelect = () => {}, on
     const el = at(a[0]);
     const t = el.dataset.t;
     const prev = el.previousElementSibling;
+    if (steps) {
+      // ข้อว่างที่เหลือแต่ป้าย เอาป้ายออกก่อน
+      if (!len(el) && el.dataset.to) {
+        setGo(el, '');
+        return done(a);
+      }
+      if (!prev) return onTop();
+      const p = [a[0] - 1, len(prev)];
+      write(prev, [...readSegs(prev), ...readSegs(el)]);
+      setGo(prev, el.dataset.to || prev.dataset.to);
+      el.remove();
+      return done(p);
+    }
     if (Number(el.dataset.i)) {
       el.dataset.i = Number(el.dataset.i) - 1;
       return done(a);
@@ -371,6 +430,7 @@ export function mountEditor(root, { onChange = () => {}, onSelect = () => {}, on
     if (next.dataset.t !== 'hr') {
       if (el.dataset.t === 'q' || next.dataset.t === 'q') return;
       write(el, [...readSegs(el), ...readSegs(next)]);
+      if (next.dataset.to) setGo(el, next.dataset.to);
     }
     next.remove();
     done(a);
@@ -504,6 +564,8 @@ export function mountEditor(root, { onChange = () => {}, onSelect = () => {}, on
   // ---------- วาง / คัดลอก ----------
 
   function insertBlocks(list) {
+    if (steps) list = list.filter((b) => b.t !== 'hr' && b.x.trim()).map((b, k, all) => (all.length === 1 && b.t === 'p' ? b : { t: 'ol', x: b.x, to: b.to }));
+    else if (!qa) list = list.map((b) => (b.t === 'q' ? { t: 'p', x: `**${B.inlineText(b.x)}**` } : b.t === 'a' ? { ...b, t: 'p' } : b));
     if (!list.length) return;
     const [i, o] = cut(sel());
     let el = at(i);
@@ -516,12 +578,14 @@ export function mountEditor(root, { onChange = () => {}, onSelect = () => {}, on
     const t = el.dataset.t;
     const right = B.cutSegs(segs, o);
     // วางหลายบรรทัดในกล่องหรือคำตอบ: ข้อความธรรมดาอยู่ต่อในกล่องเดิม
-    const into = t === 'call' || t === 'a' ? t : t === 'q' ? 'a' : 'p';
+    const into = steps ? 'ol' : t === 'call' || t === 'a' ? t : t === 'q' ? 'a' : 'p';
+    const tail = el.dataset.to;
     let rows = list.filter((b) => b.t !== 'q' || into === 'p').map((b) => (b.t === 'p' || into === 'a' ? { ...b, t: into } : b));
     if (o || t !== 'p') {
       const [first, ...others] = rows;
       if (first.t === into || t === 'q') {
         write(el, [...B.cutSegs(segs, 0, o), ...B.parseInline(first.x)]);
+        if (steps && (first.to || others.length)) setGo(el, first.to);
         rows = others;
       } else write(el, B.cutSegs(segs, 0, o));
     }
@@ -531,6 +595,7 @@ export function mountEditor(root, { onChange = () => {}, onSelect = () => {}, on
       el = made[0];
     } else el.after(...made);
     const last = made[made.length - 1] || el;
+    if (steps && tail && !last.dataset.to) setGo(last, tail);
     const p = [indexOf(last), len(last)];
     if (right.length) {
       if (last.dataset.t === into) write(last, [...readSegs(last), ...right]);
@@ -558,8 +623,9 @@ export function mountEditor(root, { onChange = () => {}, onSelect = () => {}, on
     const list = picked();
     if (!list) return;
     e.preventDefault();
-    e.clipboardData.setData('text/plain', B.toPlainText(list));
-    e.clipboardData.setData('text/html', B.toHtml(list));
+    const named = list.map((b) => (b.to ? { ...b, x: `${b.x} → ${goLabel(b.to)}` } : b));
+    e.clipboardData.setData('text/plain', B.toPlainText(named));
+    e.clipboardData.setData('text/html', B.toHtml(named));
     e.clipboardData.setData('text/x-noteme', JSON.stringify(list));
     if (e.type === 'cut') done(cut(sel()));
   }
@@ -657,6 +723,12 @@ export function mountEditor(root, { onChange = () => {}, onSelect = () => {}, on
     const el = at(i);
     const before = el.textContent.slice(0, o).replace(/\u00a0/g, ' ');
     const t = el.dataset.t;
+    // พิมพ์เลขข้อเองจนชิน: เลขมีให้แล้ว เอาตัวที่พิมพ์ออก
+    const own = steps && inserted && before.match(/^\d{1,3}[.)]\s/);
+    if (own && (own[0].length === o || (data?.length || 0) >= o)) {
+      write(el, B.cutSegs(readSegs(el), own[0].length));
+      return done([i, o - own[0].length]);
+    }
     if (inserted && (t === 'p' || t === 'ul')) {
       for (const [re, to] of SHORT) {
         const m = before.match(re);
@@ -665,6 +737,7 @@ export function mountEditor(root, { onChange = () => {}, onSelect = () => {}, on
         // พูดให้พิมพ์หรือเลือกคำแนะนำ: ข้อความมาทั้งก้อน เครื่องหมายจึงอยู่ต้นก้อน
         if (m[0].length !== o && !((data?.length || 0) >= o)) continue;
         const b = to(m);
+        if (b.t === 'q' && !qa) continue;
         write(el, B.cutSegs(readSegs(el), m[0].length));
         saved = { a: [i, 0], z: [i, 0] };
         if (b.t === 'hr') {
@@ -717,7 +790,7 @@ export function mountEditor(root, { onChange = () => {}, onSelect = () => {}, on
       e.preventDefault();
       return poke(el);
     }
-    if (e.key === 'Tab' && B.LISTS.includes(el.dataset.t)) {
+    if (e.key === 'Tab' && !steps && B.LISTS.includes(el.dataset.t)) {
       e.preventDefault();
       return indent(e.shiftKey ? -1 : 1);
     }
@@ -728,14 +801,23 @@ export function mountEditor(root, { onChange = () => {}, onSelect = () => {}, on
         onTop();
       }
     }
+    if (e.key === 'ArrowDown' && onBottom && s.a[0] === root.children.length - 1 && same(s)) {
+      const r = getSelection().getRangeAt(0).getClientRects()[0];
+      const text = document.createRange();
+      text.selectNodeContents(el);
+      if (!r || text.getBoundingClientRect().bottom - r.bottom < 12) {
+        e.preventDefault();
+        onBottom();
+      }
+    }
   });
 
   // ---------- เมนู "/" ----------
 
   function openMenu(i, o, word) {
     const w = word.toLowerCase();
-    const items = MENU.filter(([, label, , keys]) => !w || label.includes(w) || keys.split(' ').some((x) => x.startsWith(w)));
-    if (!items.length) return closeMenu();
+    const found = items.filter(([, label, , keys]) => !w || label.includes(w) || keys.split(' ').some((x) => x.startsWith(w)));
+    if (!found.length) return closeMenu();
     if (!menu) {
       menu = { el: document.createElement('div'), at: 0 };
       menu.el.className = 'slash';
@@ -747,11 +829,11 @@ export function mountEditor(root, { onChange = () => {}, onSelect = () => {}, on
       });
       root.parentElement.append(menu.el);
     }
-    Object.assign(menu, { items, i, o, len: word.length + 1, at: Math.min(menu.at, items.length - 1) });
+    Object.assign(menu, { items: found, i, o, len: word.length + 1, at: Math.min(menu.at, found.length - 1) });
     drawMenu();
     const r = getSelection().getRangeAt(0).getClientRects()[0] || at(i).getBoundingClientRect();
     const box = root.closest('[data-scroll]')?.getBoundingClientRect() || { bottom: innerHeight, right: innerWidth };
-    const full = Math.min(264, items.length * 42 + 14);
+    const full = Math.min(264, found.length * 42 + 14);
     // อยู่ใต้บรรทัดก่อน จะได้ไม่บังสิ่งที่เขียนไว้ ถ้าที่ไม่พอจริงๆ ค่อยย้ายขึ้นบน
     const room = box.bottom - r.bottom - 14;
     const below = room >= Math.min(full, 150);
@@ -769,22 +851,23 @@ export function mountEditor(root, { onChange = () => {}, onSelect = () => {}, on
     menu = null;
   }
   function chooseMenu(k) {
-    const { items, i, o, len: n } = menu;
-    const [t] = items[k];
+    const { items: list, i, o, len: n } = menu;
+    const [t] = list[k];
     closeMenu();
     const el = at(i);
     const segs = readSegs(el);
     write(el, [...B.cutSegs(segs, 0, o), ...B.cutSegs(segs, o + n)]);
     place({ a: [i, o], z: [i, o] });
     changed();
-    if (t === 'emoji' || t === 'color') return onTool(t);
+    if (IN_STEPS.includes(t)) return onTool(t);
     cmd(t === 'p' ? 'plain' : t);
   }
 
   // ---------- แตะช่องติ๊ก / ลูกศรพับ / ไอคอนกล่อง (อยู่ด้านซ้ายของบรรทัด) ----------
 
   function poke(el) {
-    if (el.dataset.t === 'todo') {
+    if (el.dataset.to) onGo(el.dataset.to);
+    else if (el.dataset.t === 'todo') {
       if (el.dataset.done) delete el.dataset.done;
       else el.dataset.done = '1';
       changed();
@@ -806,8 +889,24 @@ export function mountEditor(root, { onChange = () => {}, onSelect = () => {}, on
     changed();
   }
 
+  // ป้ายท้ายข้อเป็น ::after จับการแตะไม่ได้ตรงๆ คำนวณตำแหน่งจากจุดจบของข้อความกับความกว้างของป้าย
+  function onPill(el, x, y) {
+    const box = el.getBoundingClientRect();
+    const css = getComputedStyle(el, '::after');
+    const w = parseFloat(css.width) + (css.boxSizing === 'border-box' ? 0 : parseFloat(css.paddingLeft) + parseFloat(css.paddingRight) + 2);
+    const left = box.left + parseFloat(getComputedStyle(el).paddingLeft);
+    const r = document.createRange();
+    r.selectNodeContents(el);
+    const rects = len(el) ? r.getClientRects() : [];
+    const last = rects[rects.length - 1];
+    if (!last) return x >= left && x <= left + w + 4;
+    const inline = last.right + 8 + w <= box.right + 1;
+    return inline ? y >= last.top - 6 && x > last.right + 4 && x <= last.right + 14 + w : y > last.bottom && x >= left && x <= left + w + 14;
+  }
+
   const gutter = (target, x, y) => {
     const el = target.closest?.('.b');
+    if (el?.dataset.go) return onPill(el, x, y) ? el : null;
     if (!el || !['todo', 'q', 'call'].includes(el.dataset.t)) return null;
     const r = el.getBoundingClientRect();
     if (el.dataset.t === 'call' && (!el.classList.contains('box-first') || y - r.top > 44)) return null;
@@ -864,6 +963,12 @@ export function mountEditor(root, { onChange = () => {}, onSelect = () => {}, on
   function cmd(name, value, focus = true) {
     if (name === 'undo') return travel(undo, redo);
     if (name === 'redo') return travel(redo, undo);
+    if (steps && SHAPES.includes(name)) return;
+    if (name === 'go') {
+      const { a } = sel();
+      setGo(at(a[0]), value);
+      return done([a[0], len(at(a[0]))], focus);
+    }
     if (name === 'bold') return bold();
     if (name === 'hr') return rule();
     if (name === 'in' || name === 'out') return indent(name === 'in' ? 1 : -1);
@@ -890,11 +995,14 @@ export function mountEditor(root, { onChange = () => {}, onSelect = () => {}, on
 
   return {
     cmd,
+    steps,
+    root,
     get: () => B.toNote(read()),
-    // เปิดโน้ต (keep: ข้อมูลใหม่มาจากอีกเครื่อง คงตำแหน่งเคอร์เซอร์ไว้)
+    blocks: read,
+    // เปิดโน้ต (keep: ข้อมูลใหม่มาจากอีกเครื่อง คงตำแหน่งเคอร์เซอร์ไว้) note = { body, cards } หรือรายการบล็อก
     set(note, { keep = false } = {}) {
       const s = keep ? live() : null;
-      render(B.fromNote(note));
+      render(Array.isArray(note) ? note : B.fromNote(note));
       undo = [];
       redo = [];
       lastKind = '';
@@ -911,13 +1019,14 @@ export function mountEditor(root, { onChange = () => {}, onSelect = () => {}, on
     // แตะที่ว่างใต้เนื้อหา: พิมพ์ต่อที่บรรทัดใหม่
     focusEnd() {
       const last = root.lastElementChild;
-      if (len(last) || last.dataset.t !== 'p') root.append(make({ t: 'p', x: '' }));
+      if (len(last) || last.dataset.to || last.dataset.t !== BASE) root.append(make({ t: BASE, x: '' }));
       refresh();
       place({ a: end(), z: end() });
       notify();
     },
     reveal,
-    isEmpty: () => root.children.length === 1 && !len(root.firstElementChild) && root.firstElementChild.dataset.t === 'p',
+    redraw: refresh, // คำใบ้หรือชื่อการ์ดปลายทางเปลี่ยน
+    isEmpty: () => root.children.length === 1 && !len(root.firstElementChild) && root.firstElementChild.dataset.t === BASE && !root.firstElementChild.dataset.to,
     state() {
       const s = live() || saved;
       const el = s && at(s.a[0]);
@@ -929,8 +1038,9 @@ export function mountEditor(root, { onChange = () => {}, onSelect = () => {}, on
         c: one('c'),
         h: one('h'),
         box: el?.dataset.t === 'call' ? el.dataset.box || '' : undefined,
-        t: el?.dataset.t || 'p',
-        list: B.LISTS.includes(el?.dataset.t),
+        t: el?.dataset.t || BASE,
+        to: el?.dataset.to || '',
+        list: !steps && B.LISTS.includes(el?.dataset.t),
         bold: segs.length ? segs.every((g) => g.b) : document.activeElement === root && document.queryCommandState('bold') && !/^h/.test(el?.dataset.t),
         selected: !!segs.length,
         plainNext: !!nextInk,

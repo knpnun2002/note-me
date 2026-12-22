@@ -86,6 +86,7 @@ export function dropLayer(layer) {
   const i = layers.indexOf(layer);
   if (i >= 0) layers.splice(i, 1);
   if (!layers.length) document.body.classList.remove('no-scroll');
+  dispatchEvent(new Event('layerclose'));
 }
 
 // ช่องพิมพ์ที่ผู้ใช้แก้แล้วยังไม่ได้บันทึก (ช่องค้นหาไม่นับ) ค่าเทียบกับตอนที่ช่องถูกวาด
@@ -151,6 +152,21 @@ export function openSheet({ title, body, onMount, onClose, guard, unsaved = fals
 
 // ---------- หน้าเต็มจอ (จดโน้ต) บันทึกเองตลอด จึงปิดได้โดยไม่ต้องถาม ----------
 // ปุ่มย้อนกลับของเบราว์เซอร์และการปัดขอบจอบน iPhone = ปิดหน้านี้ ไม่ใช่ออกจากหน้าเดิม
+// เปิดซ้อนกันได้ (ไล่จากโปรแกรมหนึ่งไปอีกตัว) ย้อนกลับทีละหน้า
+
+let pageSeq = Date.now();
+addEventListener('popstate', () => {
+  const pages = layers.filter((l) => l.page);
+  if (!pages.length) return;
+  if (!topLayer().page) {
+    // มีหน้าต่างเล็กเปิดทับอยู่ ปิดอันนั้นก่อน
+    history.pushState({ page: pages[pages.length - 1].page }, '');
+    return topLayer().dismiss();
+  }
+  // ประวัติชี้มาที่หน้าไหน ปิดทุกหน้าที่อยู่เหนือหน้านั้น (ไม่ใช่หน้าของเรา = ปิดหมด)
+  const stay = pages.findIndex((l) => l.page === history.state?.page);
+  for (const l of pages.slice(stay + 1).reverse()) l.close();
+});
 
 export function openPage({ label, body, onMount, onClose }) {
   const el = document.createElement('div');
@@ -176,7 +192,6 @@ export function openPage({ label, body, onMount, onClose }) {
   const close = () => {
     if (closed) return;
     closed = true;
-    removeEventListener('popstate', back);
     vv?.removeEventListener('resize', fit);
     vv?.removeEventListener('scroll', fit);
     dropLayer(layer);
@@ -184,23 +199,17 @@ export function openPage({ label, body, onMount, onClose }) {
     el.remove();
     after?.();
   };
-  const back = () => {
-    if (topLayer() === layer) return close();
-    // มีหน้าต่างเล็กเปิดทับอยู่ ปิดอันนั้นก่อน
-    history.pushState({ page: true }, '');
-    topLayer()?.dismiss();
-  };
+  const page = ++pageSeq;
   // then: ทำต่อหลังปิดแล้ว (เช่นเปิดหน้าต่างอื่นแทน)
   const dismiss = (then) => {
     after = then;
-    if (!history.state?.page) return close();
+    if (history.state?.page !== page) return close();
     history.back();
     setTimeout(close, 400);
   };
-  const layer = { dismiss, dirty: () => false };
+  const layer = { page, close, dismiss, dirty: () => false };
   pushLayer(layer);
-  history.pushState({ page: true }, '');
-  addEventListener('popstate', back);
+  history.pushState({ page }, '');
   vv?.addEventListener('resize', fit);
   vv?.addEventListener('scroll', fit);
   fit();

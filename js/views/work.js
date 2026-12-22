@@ -1,14 +1,19 @@
-// หน้างาน: งานประจำวัน · สินค้า (การ์ด ชุดหน้าตาเหมือน เทียบ ควิซ) · โปรแกรม (อยู่ใน workprograms.js)
+// หน้างาน: งานประจำวัน · สินค้า (ชุดหน้าตาเหมือน เทียบ ควิซ) · โปรแกรม (อยู่ใน workprograms.js)
+// หน้าจดของสินค้าแต่ละตัวอยู่ใน productpage.js
 
 import * as store from '../store.js';
 import * as L from '../logic.js';
 import * as W from '../work.js';
 import { autoTick } from '../learn.js';
-import { esc, uid, today, fmtDate } from '../utils.js';
+import { esc, uid, today } from '../utils.js';
 import { icon, openSheet, confirmBox, toast, emptyState, progress } from '../ui.js';
 import { habitRow, habitAction, editHabit } from './habits.js';
-import { resize, saveImage, imageUrl } from '../slips.js';
-import { programsTab, programsAct, openProgram, editProgram, factRows, privacyHint } from './workprograms.js';
+import { plain } from '../blocks.js';
+import { resize } from '../slips.js';
+import { photo, setPhoto, fillPhotos, storePhoto } from './photos.js';
+import { openProduct } from './productpage.js';
+import { openProgram } from './programpage.js';
+import { programsTab, programsAct, centerMaps, factRows, privacyHint } from './workprograms.js';
 
 let tab = 'today';
 let query = '';
@@ -16,38 +21,9 @@ let group = '';
 
 const TABS = { today: 'วันนี้', products: 'สินค้า', programs: 'โปรแกรม' };
 
-// ---------- รูปสินค้า / รูปชุด ----------
+// ---------- รูปชุด ----------
 
-const urls = new Map();
-function photoUrl(p) {
-  if (!p?.imageId) return Promise.resolve(null);
-  if (!urls.has(p.imageId)) {
-    const job = imageUrl(p.imageId, p.imageFileId).catch(() => null);
-    urls.set(p.imageId, job);
-    // ยังโหลดไม่ได้ (ออฟไลน์ หรืออีกเครื่องยังไม่อัปโหลด) ให้ลองใหม่ครั้งหน้า
-    job.then((u) => !u && urls.delete(p.imageId));
-  }
-  return urls.get(p.imageId);
-}
-
-const photo = (p, cls = 'emoji-tile', col = 'products', ph = '📦') => `<span class="${cls} p-photo" ${p?.imageId ? `data-photo="${p.id}" data-col="${col}"` : ''}>${ph}</span>`;
-
-// รูปชุด: รูปของชุดเอง ไม่มีก็ใช้รูปของสินค้าตัวแรกในชุดที่มีรูป
-function setPhoto(s, cls = 'emoji-tile') {
-  if (s.imageId) return photo(s, cls, 'productSets', '🗂️');
-  const m = W.members(s.id).find((p) => p.imageId);
-  return m ? photo(m, cls) : `<span class="${cls} p-photo">🗂️</span>`;
-}
-
-async function fillPhotos(root) {
-  for (const el of root.querySelectorAll('[data-photo]')) {
-    photoUrl(store.get(el.dataset.col || 'products', el.dataset.photo)).then((url) => {
-      if (url) el.innerHTML = `<img src="${url}" alt="">`;
-    });
-  }
-}
-
-// เลือกรูป / เอารูปออก ใช้ทั้งฟอร์มสินค้าและฟอร์มชุด
+// เลือกรูป / เอารูปออก ในฟอร์มชุด
 function photoPicker(sheet, ph) {
   const state = { blob: null, drop: false };
   const box = sheet.querySelector('.photo-lg');
@@ -78,16 +54,11 @@ function photoPicker(sheet, ph) {
 // ใส่รูปที่เลือกลงใน record คืน false ถ้าเก็บรูปไม่สำเร็จ
 async function applyPhoto(rec, state) {
   if (!state.blob && !state.drop) return true;
-  rec.imageId = state.blob ? uid() : '';
+  const id = state.blob ? await storePhoto(state.blob) : '';
+  if (state.blob && !id) return false;
+  rec.imageId = id;
   rec.imageFileId = '';
-  try {
-    if (state.blob) await saveImage(rec.imageId, state.blob);
-    return true;
-  } catch (err) {
-    console.error(err);
-    toast('เก็บรูปไม่สำเร็จ พื้นที่ในเครื่องอาจเต็ม');
-    return false;
-  }
+  return true;
 }
 
 const photoField = (inner, has) => `<div class="photo-field">${inner}
@@ -106,6 +77,7 @@ export function render(root) {
     <div class="fab-space"></div>
     <button class="fab" data-act="add" aria-label="เพิ่ม">${icon('plus', 26)}</button>`;
   fillPhotos(root);
+  centerMaps(root);
 
   const search = root.querySelector('[data-search]');
   if (search)
@@ -128,7 +100,7 @@ export function render(root) {
     if (tab === 'programs' && programsAct(el.dataset.act, el)) return render(root);
     switch (el.dataset.act) {
       case 'add':
-        return { today: addRoutine, products: addProductMenu, programs: () => editProgram() }[tab]();
+        return { today: addRoutine, products: addProductMenu, programs: () => openProgram() }[tab]();
       case 'quiz':
         return openQuiz();
       case 'quiz-habit':
@@ -200,7 +172,7 @@ const sub = (p) => [p.code, p.look].filter(Boolean).join(' · ') || p.group || '
 
 const haystack = (p) => {
   const s = W.setOf(p);
-  return [p.code, p.name, p.group, p.look, p.use, p.note, s?.name, ...Object.values(p.values || {})].join(' ').toLowerCase();
+  return [p.code, p.name, p.group, p.look, p.use, plain(p.note), s?.name, ...Object.values(p.values || {})].join(' ').toLowerCase();
 };
 
 const productRow = (p, withSet = false) => {
@@ -267,7 +239,7 @@ function addProductMenu() {
         const m = e.target.closest('[data-m]')?.dataset.m;
         if (!m) return;
         close();
-        if (m === 'one') editProduct();
+        if (m === 'one') openProduct('', { group });
         else if (m === 'set') editSet();
         else importSheet();
       };
@@ -275,142 +247,9 @@ function addProductMenu() {
   });
 }
 
-// ช่องของหัวข้อในชุด (ในฟอร์มสินค้า)
-function setFieldsBox(name, values) {
-  if (!name.trim()) return '';
-  const s = W.findSet(name);
-  if (!s) return `<p class="hint">จะสร้างชุดใหม่ "${esc(name.trim())}" ตั้งหัวข้อที่ต่างกันได้ในหน้าชุด</p>`;
-  if (!s.fields?.length) return '<p class="hint">ชุดนี้ยังไม่มีหัวข้อที่ต่างกัน ตั้งได้ที่หน้าชุด › แก้ไขชุด</p>';
-  return `<div class="set-vals">${s.fields.map((f) => `<label class="field"><span>${esc(f.name)}</span><input data-fid="${f.id}" value="${esc(values[f.id] || '')}" maxlength="80"></label>`).join('')}</div>`;
-}
-
-function editProduct(p, seed = {}) {
-  const isNew = !p;
-  p ??= { code: '', name: '', group, look: '', use: '', note: '', similar: [], setId: '', values: {}, ...seed };
-  const others = W.products().filter((o) => o.id !== p.id);
-  const vals = { ...(p.values || {}) };
-  openSheet({
-    title: isNew ? 'เพิ่มสินค้า' : 'แก้ไขสินค้า',
-    body: `<form class="form" novalidate>
-      ${photoField(photo(p, 'photo-lg'), !!p.imageId)}
-      <label class="field"><span>ชื่อสินค้า</span><input name="name" value="${esc(p.name)}" maxlength="120" autofocus></label>
-      <div class="field-row">
-        <label class="field"><span>รหัส / SKU</span><input name="code" value="${esc(p.code)}" maxlength="60" autocapitalize="characters"></label>
-        <label class="field"><span>กลุ่ม</span><input name="group" value="${esc(p.group)}" maxlength="40" list="p-groups"></label>
-      </div>
-      <datalist id="p-groups">${W.groups().map((g) => `<option value="${esc(g)}">`).join('')}</datalist>
-      <label class="field"><span>ชุดหน้าตาเหมือน (ถ้ามี)</span><input name="set" value="${esc(W.setOf(p)?.name || '')}" maxlength="60" list="p-sets" placeholder="เช่น ปั๊มน้ำรุ่น X"></label>
-      <datalist id="p-sets">${W.sets().map((s) => `<option value="${esc(s.name)}">`).join('')}</datalist>
-      <div data-setfields>${setFieldsBox(W.setOf(p)?.name || '', vals)}</div>
-      <label class="field"><span>จุดสังเกต (ดูตรงไหนรู้ว่าเป็นตัวนี้)</span><textarea name="look" rows="2" placeholder="เช่น ฝาสีแดง ขอบมน มีโลโก้ด้านข้าง">${esc(p.look)}</textarea></label>
-      <label class="field"><span>ใช้ทำอะไร / สเปก</span><textarea name="use" rows="2">${esc(p.use)}</textarea></label>
-      <label class="field"><span>โน้ต</span><textarea name="note" rows="2">${esc(p.note)}</textarea></label>
-      ${
-        others.length
-          ? `<div class="field"><span>หน้าตาคล้ายกับ (ตัวที่อยู่คนละชุด)</span>
-              ${others.length > 8 ? '<input type="search" data-find placeholder="ค้นหาเพื่อเลือก" aria-label="ค้นหาสินค้าที่คล้าย">' : ''}
-              <div class="chips similar-pick">${others.map((o) => `<label class="chip" data-name="${esc(`${o.name} ${o.code}`.toLowerCase())}"><input type="checkbox" name="similar" value="${o.id}" ${(p.similar || []).includes(o.id) ? 'checked' : ''}><span>${esc(o.name)}${o.code ? ` <small>${esc(o.code)}</small>` : ''}</span></label>`).join('')}</div></div>`
-          : ''
-      }
-      <div class="sheet-actions">
-        ${isNew ? '' : `<button type="button" class="btn btn-danger-ghost" data-delete>${icon('trash', 18)} ลบ</button>`}
-        <button class="btn btn-primary grow">บันทึก</button></div>
-    </form>`,
-    onMount(sheet, close) {
-      const form = sheet.querySelector('form');
-      const pic = photoPicker(sheet, '📦');
-      fillPhotos(sheet);
-      const box = form.querySelector('[data-setfields]');
-      form.elements.set.oninput = () => (box.innerHTML = setFieldsBox(form.elements.set.value, vals));
-      box.oninput = (e) => e.target.dataset.fid && (vals[e.target.dataset.fid] = e.target.value);
-      const find = sheet.querySelector('[data-find]');
-      if (find)
-        find.oninput = () => {
-          const w = find.value.toLowerCase().trim();
-          for (const c of sheet.querySelectorAll('.similar-pick .chip')) c.hidden = !c.querySelector('input').checked && !c.dataset.name.includes(w);
-        };
-      form.onsubmit = async (e) => {
-        e.preventDefault();
-        const f = form.elements;
-        const name = f.name.value.trim();
-        const code = f.code.value.trim();
-        if (!name) return f.name.focus();
-        const twin = code && W.products().find((o) => o.id !== p.id && o.code?.toLowerCase() === code.toLowerCase());
-        if (twin) return toast(`รหัสนี้ใช้กับ "${twin.name}" แล้ว`);
-        const next = { ...((!isNew && store.get('products', p.id)) || p), name, code };
-        for (const k of ['group', 'look', 'use', 'note']) next[k] = f[k].value.trim();
-        next.createdAt ??= Date.now();
-        if (!(await applyPhoto(next, pic))) return;
-        store.batch(() => {
-          const setName = f.set.value.trim();
-          const s = setName ? W.ensureSet(setName) : null;
-          next.setId = s?.id || '';
-          // เก็บเฉพาะค่าของหัวข้อในชุดที่เลือกอยู่
-          next.values = Object.fromEntries((s?.fields || []).map((x) => [x.id, String(vals[x.id] || '').trim()]).filter(([, v]) => v));
-          const sameSet = new Set(s ? W.members(s.id).map((o) => o.id) : []);
-          next.similar = [...form.querySelectorAll('[name=similar]:checked')].map((x) => x.value).filter((x) => !sameSet.has(x));
-          W.saveProduct(next);
-        });
-        close();
-        toast('บันทึกแล้ว');
-      };
-      sheet.querySelector('[data-delete]')?.addEventListener('click', async () => {
-        if (!(await confirmBox(`ลบสินค้า "${p.name}"?`, { ok: 'ลบ', danger: true }))) return;
-        store.batch(() => {
-          for (const o of store.all('products')) if (o.similar?.includes(p.id)) store.patch('products', o.id, { similar: o.similar.filter((x) => x !== p.id) });
-          store.remove('products', p.id);
-        });
-        close();
-      });
-    },
-  });
-}
-
-function openProduct(id) {
-  const p = store.get('products', id);
-  if (!p) return;
-  const s = W.setOf(p);
-  const mates = W.mates(p);
-  const mateIds = new Set(mates.map((o) => o.id));
-  const near = W.similarTo(p).filter((o) => !mateIds.has(o.id));
-  const st = p.stat || {};
-  const listOf = (list) => `<div class="list card">${list.map((o) => `<button class="row" data-open="${o.id}">${photo(o)}<span class="row-text"><span class="row-title">${esc(o.name)}</span><span class="row-sub">${esc(sub(o))}</span></span></button>`).join('')}</div>`;
-  openSheet({
-    title: p.name,
-    body: `<div class="form">
-      ${p.imageId ? photo(p, 'photo-full') : ''}
-      ${factRows([['รหัส', p.code], ['กลุ่ม', p.group], ['จุดสังเกต', p.look], ...(s?.fields || []).map((f) => [f.name, p.values?.[f.id]]), ['ใช้ทำอะไร', p.use], ['โน้ต', p.note]]) || '<p class="hint">ยังไม่มีรายละเอียด</p>'}
-      ${st.last ? `<p class="hint">ควิซ: ถูก ${st.right || 0} ผิด ${st.wrong || 0} · ล่าสุด ${fmtDate(st.last)}</p>` : ''}
-      ${
-        s
-          ? `<div class="field"><span>อยู่ในชุด</span><div class="list card"><button class="row" data-set="${s.id}">${setPhoto(s)}
-              <span class="row-text"><span class="row-title">${esc(s.name)}</span><span class="row-sub">${esc(mates.length ? `อีก ${mates.length} รุ่น: ${mates.map((o) => o.name).join(', ')}` : 'ยังมีตัวเดียวในชุด')}</span></span>${icon('right', 18)}</button></div></div>`
-          : ''
-      }
-      ${near.length ? `<div class="field"><span>หน้าตาคล้ายกับ${s ? ' (คนละชุด)' : ''}</span>${listOf(near)}</div>` : ''}
-      <div class="sheet-actions">
-        ${mates.length || near.length ? `<button class="btn" data-a="compare">${icon('board', 18)} เทียบกัน</button>` : ''}
-        <button class="btn btn-primary grow" data-a="edit">${icon('edit', 18)} แก้ไข</button></div></div>`,
-    onMount(sheet, close) {
-      fillPhotos(sheet);
-      sheet.addEventListener('click', (e) => {
-        const open = e.target.closest('[data-open]')?.dataset.open;
-        const set = e.target.closest('[data-set]')?.dataset.set;
-        const a = e.target.closest('[data-a]')?.dataset.a;
-        if (!open && !set && !a) return;
-        close();
-        if (open) openProduct(open);
-        else if (set) openSet(set);
-        else if (a === 'edit') editProduct(store.get('products', id));
-        else compare([id, ...mates.map((o) => o.id), ...near.map((o) => o.id)]);
-      });
-    },
-  });
-}
-
 // ---------- ชุดหน้าตาเหมือน ----------
 
-function openSet(id) {
+export function openSet(id) {
   const s = store.get('productSets', id);
   if (!s) return;
   const list = W.members(id);
@@ -432,7 +271,7 @@ function openSet(id) {
         if (!open && !a) return;
         close();
         if (open) openProduct(open);
-        else if (a === 'add') editProduct(null, { setId: id, group: list[0]?.group || group });
+        else if (a === 'add') openProduct('', { setId: id, group: list[0]?.group || group });
         else editSet(store.get('productSets', id));
       });
     },
@@ -574,7 +413,7 @@ function compareTable(ids, { open = false } = {}) {
     ...[...names.values()].map((n) => [n, (p) => W.fieldValue(p, n)]),
     ['กลุ่ม', 'group'],
     ['ใช้ทำอะไร', 'use'],
-    ['โน้ต', 'note'],
+    ['โน้ต', (p) => plain(p.note)],
   ]
     .filter(([, k]) => list.some((p) => val(p, k)))
     .map(([label, k]) => {
@@ -588,7 +427,7 @@ function compareTable(ids, { open = false } = {}) {
     <tbody>${rows}</tbody></table></div><p class="hint">แถวสีฟ้าคือจุดที่ต่างกัน${open ? ' · แตะชื่อเพื่อเปิดการ์ด' : ''}</p>`;
 }
 
-function compare(ids) {
+export function compare(ids) {
   openSheet({
     title: 'เทียบสินค้า',
     body: compareTable(ids, { open: true }),

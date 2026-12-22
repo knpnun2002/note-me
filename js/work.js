@@ -5,10 +5,11 @@
 //            imageId, imageFileId, stat: { right, wrong, last } }
 // productSet: { name, common (ที่เหมือนกันทุกตัว), fields: [{ id, name }] (หัวข้อที่ต่างกัน), imageId, imageFileId }
 //   สินค้าหนึ่งตัวอยู่ได้ชุดเดียว ส่วน similar ใช้กับตัวที่คล้ายกันแต่อยู่คนละชุด
-// program: { name, kind (ดู KINDS), icon, does, where, steps, issues, mine, stub (สร้างจากการพิมพ์ชื่อ ยังไม่ได้กรอก),
+//   note ของสินค้า และ issues / body ของโปรแกรม เขียนด้วยรูปแบบบล็อก (ดู blocks.js) ช่องอื่นเป็นข้อความธรรมดา
+// program: { name, kind (ดู KINDS), icon, does, where, steps, issues, body (จดเพิ่มอิสระ), mine, stub (สร้างจากการพิมพ์ชื่อ ยังไม่ได้กรอก),
 //            links: [{ to, label (ข้อมูลอะไร), part (ส่วนไหนของต้นทาง), how (มายังไง), when (บ่อยแค่ไหน) }] }
 //   เส้นเชื่อมเก็บไว้ที่ฝั่งต้นทางเสมอ "รับข้อมูลจาก" คือเส้นของตัวอื่นที่ชี้มาหาตัวนี้
-//   stepList: [{ text, to }] วิธีใช้ทีละข้อ ข้อที่พาไปอีกโปรแกรมมี to = id ปลายทาง
+//   stepList: [{ text, to }] วิธีใช้ทีละข้อ ข้อที่พาไปอีกโปรแกรมมี to = id ปลายทาง text มีตัวหนาและสีได้ (ดู blocks.js)
 //   steps: ข้อความของวิธีใช้ (เขียนจาก stepList ให้เวอร์ชันเก่ายังอ่านได้) stepsAt: steps ตอนบันทึก stepList
 //   ถ้า steps ไม่ตรง stepsAt แปลว่าเครื่องที่ยังเป็นเวอร์ชันเก่าแก้ไว้ ใช้ข้อความนั้นแยกเป็นข้อใหม่
 //   users: [{ dept (id การ์ดชนิดคน / แผนก), roles: [ตำแหน่ง], use (ตำแหน่งเหล่านี้ใช้ทำอะไร) }] ใครใช้โปรแกรมนี้
@@ -16,19 +17,23 @@
 
 import * as store from './store.js';
 import * as L from './logic.js';
+import { inlineText } from './blocks.js';
 import { today, uid } from './utils.js';
 
 const norm = (s) => String(s || '').trim().toLowerCase();
 const byCodeName = (a, b) => (a.code || a.name).localeCompare(b.code || b.name, 'th', { numeric: true });
 
+// ยังไม่ได้ตั้งชื่อ (หน้าจดบันทึกเองตลอด จึงเก็บได้ก่อนพิมพ์ชื่อ)
+export const NO_NAME = 'ยังไม่มีชื่อ';
+export const typedName = (p) => (p.name === NO_NAME ? '' : p.name || '');
+
 export const products = () => store.all('products').sort((a, b) => (a.group || '').localeCompare(b.group || '', 'th') || byCodeName(a, b));
 export const programs = () => store.all('programs').sort((a, b) => a.name.localeCompare(b.name, 'th'));
 export const routines = () => L.activeHabits().filter((h) => h.work);
 export const groups = () => [...new Set(products().map((p) => p.group).filter(Boolean))];
-export const similarTo = (p) => (p.similar || []).map((id) => store.get('products', id)).filter(Boolean);
 
 // บันทึกสินค้า และทำให้ "คล้ายกัน" ตรงกันทั้งสองฝั่ง
-export function saveProduct(p) {
+export function saveProduct(p, opts) {
   let saved;
   store.batch(() => {
     saved = store.put('products', p);
@@ -39,8 +44,15 @@ export function saveProduct(p) {
       if (now.has(o.id) && !has) store.patch('products', o.id, { similar: [...(o.similar || []), saved.id] });
       else if (!now.has(o.id) && has) store.patch('products', o.id, { similar: o.similar.filter((x) => x !== saved.id) });
     }
-  });
+  }, opts);
   return saved;
+}
+
+export function deleteProduct(id, opts) {
+  store.batch(() => {
+    for (const o of store.all('products')) if (o.similar?.includes(id)) store.patch('products', o.id, { similar: o.similar.filter((x) => x !== id) });
+    store.remove('products', id);
+  }, opts);
 }
 
 // ---------- ชุดสินค้าหน้าตาเหมือน ----------
@@ -51,8 +63,8 @@ export const members = (setId) => products().filter((p) => p.setId === setId);
 export const mates = (p) => (p?.setId ? products().filter((o) => o.setId === p.setId && o.id !== p.id) : []);
 export const findSet = (name) => (norm(name) && sets().find((s) => norm(s.name) === norm(name))) || null;
 
-export function ensureSet(name) {
-  return findSet(name) || store.put('productSets', { name: String(name).trim(), common: '', fields: [], imageId: '', imageFileId: '', createdAt: Date.now() });
+export function ensureSet(name, opts) {
+  return findSet(name) || store.put('productSets', { name: String(name).trim(), common: '', fields: [], imageId: '', imageFileId: '', createdAt: Date.now() }, opts);
 }
 
 // id ของหัวข้อในชุด สร้างใหม่ถ้ายังไม่มี
@@ -418,7 +430,7 @@ export const stepsText = (list) =>
   list
     .map((s, i) => {
       const to = s.to && store.get('programs', s.to);
-      return `${i + 1}. ${s.text}${to ? ` → ${to.name}` : ''}`.trim();
+      return `${i + 1}. ${inlineText(s.text)}${to ? ` → ${to.name}` : ''}`.trim();
     })
     .join('\n');
 
@@ -459,7 +471,7 @@ const withSteps = (rec, list) => {
 };
 
 // ลบการ์ด: เอาเส้นเชื่อมและข้อที่พามาหาตัวนี้ออก งานประจำที่ผูกไว้ไม่ผูกต่อ
-export function deleteProgram(id) {
+export function deleteProgram(id, opts) {
   store.batch(() => {
     for (const o of store.all('programs')) {
       if (o.id === id) continue;
@@ -472,61 +484,52 @@ export function deleteProgram(id) {
     }
     for (const h of routines()) if (h.programId === id) store.patch('habits', h.id, { programId: '' });
     store.remove('programs', id);
-  });
+  }, opts);
 }
 
 const DETAIL = ['label', 'part', 'how', 'when'];
 const detail = (r) => Object.fromEntries(DETAIL.map((k) => [k, String(r[k] || '').trim()]).filter(([, v]) => v));
 
-// บันทึกการ์ดพร้อมเส้นเชื่อมทั้งสองฝั่ง ชื่อที่พิมพ์แล้วยังไม่มีในแอปจะได้การ์ดเปล่า (stub)
-// ins / outs: [{ name, kind, label, part, how, when }]  steps: [{ text, name, kind }] (name = ข้อนี้พาไปที่ไหน)
-// users: [{ name (แผนก), roles: [ตำแหน่ง], use }] แผนกที่ยังไม่มีได้การ์ดชนิดคน / แผนก  · steps / users เป็น null = ไม่แตะ
-// คืน { saved, created }
-export function saveProgram(rec, { ins = [], outs = [], steps = null, users = null } = {}) {
+// การ์ดเปล่าที่สร้างจากการพิมพ์ชื่อตอนเชื่อมต่อ รอกรอกทีหลัง
+export function addStub(name, kind, opts) {
+  const k = KINDS[kind] ? kind : 'program';
+  return store.put('programs', { name: String(name).trim(), kind: k, icon: KINDS[k].icon, does: '', where: '', steps: '', issues: '', mine: false, links: [], stub: true, createdAt: Date.now() }, opts);
+}
+
+// บันทึกการ์ดพร้อมเส้นเชื่อมทั้งสองฝั่ง ส่วนไหนเป็น null = ไม่แตะ (ของที่อีกเครื่องเพิ่งเพิ่มจะได้ไม่หาย)
+// ins / outs: [{ id, label, part, how, when }]  steps: [{ text, id }] (id = ข้อนี้พาไปที่ไหน)  users: [{ id (แผนก), roles, use }]
+export function saveProgram(rec, { ins = null, outs = null, steps = null, users = null } = {}, opts) {
   const id = rec.id || uid();
+  const there = (x) => !!x && x !== id && !!store.get('programs', x);
   let saved;
-  let created = 0;
   store.batch(() => {
-    const idOf = (r) => {
-      const name = String(r.name || '').trim();
-      if (!name || norm(name) === norm(rec.name)) return null;
-      const found = findProgram(name, id);
-      if (found) return found.id;
-      const kind = KINDS[r.kind] ? r.kind : 'program';
-      created++;
-      return store.put('programs', { name, kind, icon: KINDS[kind].icon, does: '', where: '', steps: '', issues: '', mine: false, links: [], stub: true, createdAt: Date.now() }).id;
-    };
-    const links = outs.map((r) => ({ to: idOf(r), ...detail(r) })).filter((l) => l.to);
-    const list = steps && steps.map((r) => ({ text: String(r.text || '').trim(), to: (r.name && idOf(r)) || '' })).filter((s) => s.text || s.to);
-    let who;
+    const next = { links: [], ...rec, id };
+    if (outs) next.links = outs.filter((r) => there(r.id)).map((r) => ({ to: r.id, ...detail(r) }));
     if (users) {
       // แผนกเดียวกันหลายแถว รวมตำแหน่งเป็นแถวเดียว
       const byDept = new Map();
       for (const r of users) {
-        const dept = r.name && idOf({ name: r.name, kind: 'person' });
-        if (!dept) continue;
-        const cur = byDept.get(dept) || { dept, roles: [], use: '' };
+        if (!there(r.id)) continue;
+        const cur = byDept.get(r.id) || { dept: r.id, roles: [], use: '' };
         cur.roles = [...new Set([...cur.roles, ...(r.roles || []).map((x) => String(x).trim()).filter(Boolean)])];
         cur.use = [cur.use, String(r.use || '').trim()].filter(Boolean).join(' · ');
-        byDept.set(dept, cur);
+        byDept.set(r.id, cur);
       }
-      who = [...byDept.values()];
+      next.users = [...byDept.values()];
     }
-    const base = { ...rec, id, links, ...(who ? { users: who } : {}) };
-    saved = store.put('programs', list ? withSteps(base, list) : base);
+    const list = steps && steps.map((r) => ({ text: String(r.text || '').trim(), to: there(r.id) ? r.id : '' })).filter((s) => s.text || s.to);
+    saved = store.put('programs', list ? withSteps(next, list) : next);
+    if (!ins) return;
     const want = new Map();
-    for (const r of ins) {
-      const from = idOf(r);
-      if (from) want.set(from, [...(want.get(from) || []), { to: id, ...detail(r) }]);
-    }
+    for (const r of ins) if (there(r.id)) want.set(r.id, [...(want.get(r.id) || []), { to: id, ...detail(r) }]);
     for (const o of store.all('programs')) {
       if (o.id === id) continue;
       const had = (o.links || []).filter((l) => l.to === id);
       const now = want.get(o.id) || [];
       if (JSON.stringify(had) !== JSON.stringify(now)) store.patch('programs', o.id, { links: [...(o.links || []).filter((l) => l.to !== id), ...now] });
     }
-  });
-  return { saved, created };
+  }, opts);
+  return saved;
 }
 
 // ---------- แผนผังโปรแกรม ----------
