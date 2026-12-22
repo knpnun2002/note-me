@@ -175,16 +175,19 @@ const haystack = (p) => {
   return [p.code, p.name, p.group, p.look, p.use, p.gear, p.mount, plain(p.note), s?.name, ...Object.values(p.values || {})].join(' ').toLowerCase();
 };
 
-const productRow = (p, withSet = false) => {
+// เลขลำดับหน้าแถว (ใส่เฉพาะรายการหลัก ตอนค้นหาไม่ใส่ เลขจะได้ไม่สลับ)
+const num = (n) => (n ? `<span class="row-num">${n}</span>` : '');
+
+const productRow = (p, withSet = false, n = 0) => {
   const s = withSet && W.setOf(p);
-  return `<button class="row" data-act="product" data-id="${p.id}">${photo(p)}
+  return `<button class="row" data-act="product" data-id="${p.id}">${num(n)}${photo(p)}
     <span class="row-text"><span class="row-title">${esc(p.name)}</span><span class="row-sub">${esc(s ? `ชุด ${s.name} · ${sub(p)}` : sub(p))}</span></span>
     ${p.similar?.length ? `<span class="muted small">คล้าย ${p.similar.length}</span>` : ''}${icon('right', 18)}</button>`;
 };
 
 const setSub = (s, list) => (s.fields?.length ? `ต่างกันที่ ${s.fields.map((f) => f.name).join(', ')}` : '') || s.common || list.map((p) => p.name).join(', ') || 'ยังไม่มีสินค้าในชุด';
 
-const setRow = (s, list) => `<button class="row" data-act="set" data-id="${s.id}">${setPhoto(s)}
+const setRow = (s, list, n = 0) => `<button class="row" data-act="set" data-id="${s.id}">${num(n)}${setPhoto(s)}
   <span class="row-text"><span class="row-title">${esc(s.name)}</span><span class="row-sub">${esc(setSub(s, list))}</span></span>
   <span class="badge">${list.length} รุ่น</span>${icon('right', 18)}</button>`;
 
@@ -202,7 +205,7 @@ function productList() {
     .filter((x) => x.list.length || !group);
   const loose = all.filter((p) => !W.setOf(p));
   if (!sets.length && !loose.length) return emptyState(group ? 'ไม่พบสินค้า' : 'ยังไม่มีสินค้า กด + เพื่อเพิ่ม หรือวางจาก Excel');
-  return [...sets.map(({ s, list }) => setRow(s, list)), ...loose.map((p) => productRow(p))].join('');
+  return [...sets.map(({ s, list }, i) => setRow(s, list, i + 1)), ...loose.map((p, i) => productRow(p, false, sets.length + i + 1))].join('');
 }
 
 function productsTab() {
