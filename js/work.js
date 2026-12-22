@@ -1,6 +1,7 @@
 // งานบริษัท: การ์ดสินค้า ชุดสินค้า ควิซ และการ์ดโปรแกรม / ที่มาข้อมูล
 //
 // product: { code, name, group, look (จุดสังเกต), use (ใช้ทำอะไร / สเปก), gear (อุปกรณ์ที่ใช้ด้วย), mount (ตัวยึด), note, similar: [id ที่หน้าตาคล้ายกัน],
+//            feature (ฟีเจอร์), material (วัสดุ): แท็กคั่นด้วยจุลภาค (ดู tagsOf),
 //            setId (ชุดหน้าตาเหมือน), values: { [fieldId]: ค่าของหัวข้อในชุด },
 //            imageId, imageFileId, stat: { right, wrong, last } }
 // productSet: { name, common (ที่เหมือนกันทุกตัว), fields: [{ id, name }] (หัวข้อที่ต่างกัน), imageId, imageFileId }
@@ -31,6 +32,10 @@ export const products = () => store.all('products').sort((a, b) => (a.group || '
 export const programs = () => store.all('programs').sort((a, b) => a.name.localeCompare(b.name, 'th'));
 export const routines = () => L.activeHabits().filter((h) => h.work);
 export const groups = () => [...new Set(products().map((p) => p.group).filter(Boolean))];
+
+// แท็กเก็บเป็นข้อความธรรมดา ค้นหา เทียบ และนำเข้าจาก Excel ใช้ได้เหมือนช่องอื่น (จุลภาคในตัวเลขอย่าง 1,000 ไม่ตัด)
+export const tagsOf = (text) => [...new Set(String(text || '').split(/\n|,(?!\d{3}(?!\d))/).map((t) => t.trim()).filter(Boolean))];
+export const allTags = (key) => [...new Set(products().flatMap((p) => tagsOf(p[key])))].sort((a, b) => a.localeCompare(b, 'th'));
 
 // บันทึกสินค้า และทำให้ "คล้ายกัน" ตรงกันทั้งสองฝั่ง
 export function saveProduct(p, opts) {
@@ -206,6 +211,8 @@ export const COLUMNS = [
   ['set', 'ชุด', /^(ชุด.*|ซีรีส์|series|family|set)$/i],
   ['gear', 'อุปกรณ์', /^(อุปกรณ์.*|devices?|accessor(y|ies)|compatib.*)$/i],
   ['mount', 'ตัวยึด', /^(ตัวยึด.*|mount(ing)?)$/i],
+  ['feature', 'ฟีเจอร์', /^(ฟีเจอร์.*|features?)$/i],
+  ['material', 'วัสดุ', /^(วัสดุ.*|materials?)$/i],
 ];
 
 // คืน { items, header, extras } แถวแรกเป็นหัวตารางไหม ดูจากชื่อคอลัมน์ ไม่งั้นใช้ลำดับ รหัส ชื่อ กลุ่ม จุดสังเกต ใช้ทำอะไร โน้ต ชุด
@@ -265,7 +272,7 @@ export function importProducts(items) {
         store.patch('products', id, fields);
         updated++;
       } else {
-        map.set(key, store.put('products', { group: '', look: '', use: '', gear: '', mount: '', note: '', similar: [], setId: '', values: {}, ...it, createdAt: Date.now() }).id);
+        map.set(key, store.put('products', { group: '', look: '', use: '', gear: '', mount: '', feature: '', material: '', note: '', similar: [], setId: '', values: {}, ...it, createdAt: Date.now() }).id);
         added++;
       }
     }
@@ -280,7 +287,6 @@ const QUESTIONS = [
   { ask: 'ในรูปนี้คือสินค้าไหน', from: 'imageId', to: 'name', image: true },
   { ask: 'สินค้าไหนมีจุดสังเกตแบบนี้', from: 'look', to: 'name' },
   { ask: 'สินค้านี้มีจุดสังเกตอะไร', from: 'name', to: 'look' },
-  { ask: 'รหัสของสินค้านี้คืออะไร', from: 'name', to: 'code' },
   { ask: 'สินค้ารหัสนี้คืออะไร', from: 'code', to: 'name' },
   { ask: 'สินค้านี้ใช้ทำอะไร', from: 'name', to: 'use' },
 ];
@@ -301,8 +307,16 @@ export function weight(p) {
   return 1 + (wrong / (right + wrong)) * 6;
 }
 
+// โจทย์ที่มีชื่อคำตอบอยู่ในตัว (เช่น รหัส TRI-…-MA60-BK แล้วถามว่าคือ MA60) เฉลยตัวเอง ไม่ถาม
+const squash = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9ก-๙]/g, '');
+function givesAway(prompt, name) {
+  const text = squash(prompt);
+  const words = [name, ...String(name).split(/[\s_/()]+/).filter((w) => /\d/.test(w))];
+  return words.map(squash).some((w) => w.length > 2 && text.includes(w));
+}
+
 function question(p, all) {
-  const options = QUESTIONS.filter((q) => p[q.from] && p[q.to] && p[q.from] !== p[q.to]);
+  const options = QUESTIONS.filter((q) => p[q.from] && p[q.to] && p[q.from] !== p[q.to] && !(q.to === 'name' && givesAway(p[q.from], p.name)));
   for (const q of shuffle(options)) {
     // ตัวลวง: คำตอบต้องต่างกัน และโจทย์ต้องไม่ตรงกับตัวลวงด้วย ไม่งั้นถูกได้หลายข้อ
     const seen = new Set([p[q.to]]);

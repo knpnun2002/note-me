@@ -13,11 +13,16 @@ import { compare, openSet } from './work.js';
 
 const FIELDS = ['code', 'look', 'use', 'gear', 'mount'];
 // หัวข้อที่ซ่อนไว้จนกว่าจะมีข้อมูลหรือแตะเพิ่ม
-const EXTRA = [['use', '🔧 ใช้ทำอะไร / สเปก'], ['gear', '📱 อุปกรณ์'], ['mount', '🧲 ตัวยึด'], ['similar', '🪞 หน้าตาคล้ายกับ']];
+const EXTRA = [['use', '🔧 ใช้ทำอะไร / สเปก'], ['feature', '✨ ฟีเจอร์'], ['material', '🧱 วัสดุ'], ['gear', '📱 อุปกรณ์'], ['mount', '🧲 ตัวยึด'], ['similar', '🪞 หน้าตาคล้ายกับ']];
+const TAGS = [['feature', '✨', 'ฟีเจอร์'], ['material', '🧱', 'วัสดุ']];
+
+const tagSection = ([k, emoji, name]) => `<section class="ps" data-sec="${k}" hidden><h3 class="ps-head"><span>${emoji}</span><span>${name}</span></h3>
+  <div class="tags"><span data-tags="${k}"></span><input data-tag="${k}" list="tags-${k}" maxlength="200" placeholder="+ ${name} แล้วกด Enter" aria-label="เพิ่ม${name}" autocomplete="off" enterkeyhint="done"></div>
+  <datalist id="tags-${k}"></datalist></section>`;
 
 // id ว่าง = สินค้าใหม่  seed: ค่าเริ่มต้น เช่น อยู่ในชุดไหน
 export function openProduct(id = '', seed = {}) {
-  let rec = id ? store.get('products', id) : { code: '', name: '', group: '', look: '', use: '', gear: '', mount: '', note: '', similar: [], setId: '', values: {}, ...seed };
+  let rec = id ? store.get('products', id) : { code: '', name: '', group: '', look: '', use: '', gear: '', mount: '', feature: '', material: '', note: '', similar: [], setId: '', values: {}, ...seed };
   if (!rec) return;
   const fresh = !id;
   const quiet = { silent: true };
@@ -26,6 +31,7 @@ export function openProduct(id = '', seed = {}) {
   let setId = '';
   let values = {};
   let similar = [];
+  let tags = {};
   let imageId = '';
   let seen = '';
 
@@ -45,6 +51,7 @@ export function openProduct(id = '', seed = {}) {
       <section class="ps" data-sec="values" hidden><h3 class="ps-head"><span>📐</span><span data-setname></span></h3><div class="pv" data-values></div></section>
       <section class="ps" data-sec="use" hidden><h3 class="ps-head"><span>🔧</span><span>ใช้ทำอะไร / สเปก</span></h3>
         <textarea class="np-line" data-f="use" rows="1" placeholder="เช่น สูบน้ำบ่อลึก 20 เมตร" aria-label="ใช้ทำอะไร สเปก" enterkeyhint="next"></textarea></section>
+      ${TAGS.map(tagSection).join('')}
       <section class="ps" data-sec="gear" hidden><h3 class="ps-head"><span>📱</span><span>อุปกรณ์</span></h3>
         <textarea class="np-line" data-f="gear" rows="1" placeholder="ใช้คู่กับอะไรได้ เช่น โทรศัพท์ กล้อง ขาตั้ง" aria-label="อุปกรณ์" enterkeyhint="next"></textarea></section>
       <section class="ps" data-sec="mount" hidden><h3 class="ps-head"><span>🧲</span><span>ตัวยึด</span></h3>
@@ -65,9 +72,12 @@ export function openProduct(id = '', seed = {}) {
       const note = kit.editor($('[data-doc]'), {
         qa: false,
         hint: () => 'จดอะไรเพิ่มก็ได้ ใส่หัวข้อ สี อิโมจิได้',
-        onTop: () => caretEnd([f.mount, f.gear, f.use].find((x) => x.offsetParent) || f.look),
+        onTop: () => caretEnd([f.mount, f.gear, tagInput('material'), tagInput('feature'), f.use].find((x) => x.offsetParent) || f.look),
       });
       const set = () => (setId && store.get('productSets', setId)) || null;
+      const tagInput = (k) => $(`[data-tag="${k}"]`);
+      // แท็กที่เพิ่มแล้ว รวมคำที่พิมพ์ค้างอยู่ในช่อง จะได้ไม่หายถ้าปิดหน้าก่อนกด Enter
+      const tagList = (k) => W.tagsOf([...(tags[k] || []), tagInput(k).value].join('\n'));
 
       const collect = () => ({
         name: title.value.trim(),
@@ -76,6 +86,8 @@ export function openProduct(id = '', seed = {}) {
         use: f.use.value.trim(),
         gear: f.gear.value.trim(),
         mount: f.mount.value.trim(),
+        feature: tagList('feature').join(', '),
+        material: tagList('material').join(', '),
         note: note.get().body,
         group,
         setId,
@@ -84,7 +96,7 @@ export function openProduct(id = '', seed = {}) {
         similar,
         imageId,
       });
-      const isBlank = (v) => !v.name && !v.code && !v.look && !v.use && !v.gear && !v.mount && !v.note && !v.imageId && !v.similar.length && !Object.keys(v.values).length;
+      const isBlank = (v) => !v.name && !v.code && !v.look && !v.use && !v.gear && !v.mount && !v.feature && !v.material && !v.note && !v.imageId && !v.similar.length && !Object.keys(v.values).length;
       const codeTwin = () => {
         const c = f.code.value.trim().toLowerCase();
         return c && W.products().find((o) => o.id !== rec.id && o.code?.toLowerCase() === c);
@@ -116,8 +128,20 @@ export function openProduct(id = '', seed = {}) {
       const mates = () => (setId ? W.members(setId).filter((o) => o.id !== rec.id) : []);
       const near = () => similar.map((x) => store.get('products', x)).filter(Boolean);
 
+      function drawTags(k) {
+        $(`[data-tags="${k}"]`).innerHTML = (tags[k] || []).map((t, i) => `<span class="tag">${esc(t)}<button type="button" data-a="untag" data-k="${k}" data-i="${i}" aria-label="เอา ${esc(t)} ออก">${icon('x', 14)}</button></span>`).join('');
+        $(`#tags-${k}`).innerHTML = W.allTags(k).filter((t) => !tags[k].includes(t)).map((t) => `<option value="${esc(t)}"></option>`).join('');
+      }
+      function addTags(k) {
+        const input = tagInput(k);
+        if (!input.value.trim()) return;
+        tags[k] = tagList(k);
+        input.value = '';
+        drawTags(k);
+        save();
+      }
       function drawSections() {
-        const filled = (k) => (k === 'similar' ? !!near().length : !!f[k].value.trim());
+        const filled = (k) => (k === 'similar' ? !!near().length : k in tags ? !!tags[k].length : !!f[k].value.trim());
         const show = Object.fromEntries(EXTRA.map(([k]) => [k, opened.has(k) || filled(k)]));
         for (const k of Object.keys(show)) sec(k).hidden = !show[k];
         $('[data-similar]').hidden = !near().length;
@@ -151,10 +175,15 @@ export function openProduct(id = '', seed = {}) {
       page.addEventListener('keydown', (e) => {
         const el = e.target;
         if (e.isComposing || e.shiftKey || !el.matches?.('input, .np-line')) return;
+        // ในช่องแท็ก Enter = เพิ่มแท็กแล้วพิมพ์ต่อได้ ถ้าช่องว่างค่อยไปช่องถัดไป
+        if (e.key === 'Enter' && el.dataset.tag && el.value.trim()) {
+          e.preventDefault();
+          return addTags(el.dataset.tag);
+        }
         const area = el.matches('.np-line');
         if (e.key === 'Enter' || (e.key === 'ArrowDown' && area && el.selectionStart === el.value.length)) {
           e.preventDefault();
-          const order = [f.code, f.look, ...page.querySelectorAll('[data-fid]'), f.use, f.gear, f.mount].filter((x) => x.offsetParent);
+          const order = [f.code, f.look, ...page.querySelectorAll('[data-fid]'), f.use, tagInput('feature'), tagInput('material'), f.gear, f.mount].filter((x) => x.offsetParent);
           const next = order[order.indexOf(el) + 1];
           if (next) caretEnd(next);
           else note.focus('start');
@@ -164,6 +193,7 @@ export function openProduct(id = '', seed = {}) {
         }
       });
       page.addEventListener('change', async (e) => {
+        if (e.target.dataset.tag) return addTags(e.target.dataset.tag);
         if (!e.target.matches('[data-file]')) return;
         const file = e.target.files[0];
         e.target.value = '';
@@ -239,6 +269,11 @@ export function openProduct(id = '', seed = {}) {
           setId = W.setOf(rec) ? rec.setId : '';
           values = { ...(rec.values || {}) };
           similar = [...(rec.similar || [])];
+          for (const [k] of TAGS) {
+            tags[k] = W.tagsOf(rec[k]);
+            tagInput(k).value = '';
+            drawTags(k);
+          }
           imageId = rec.imageId || '';
           note.set({ body: rec.note }, opts);
           drawPic();
@@ -256,7 +291,13 @@ export function openProduct(id = '', seed = {}) {
           else if (a === 'visit') kit.leave(() => openProduct(el.dataset.id));
           else if (a === 'openset') kit.leave(() => openSet(setId));
           else if (a === 'compare') kit.leave(() => compare([rec.id, ...mates().map((o) => o.id), ...near().map((o) => o.id)]));
-          else if (a === 'nopic') {
+          else if (a === 'untag') {
+            const k = el.dataset.k;
+            tags[k].splice(Number(el.dataset.i), 1);
+            opened.add(k);
+            drawTags(k);
+            save();
+          } else if (a === 'nopic') {
             imageId = '';
             save();
             drawPic();
@@ -290,7 +331,7 @@ export function openProduct(id = '', seed = {}) {
             opened.add(el.dataset.k);
             drawSections();
             if (el.dataset.k === 'similar') pickSimilar();
-            else f[el.dataset.k].focus();
+            else (f[el.dataset.k] || tagInput(el.dataset.k)).focus();
           } else if (a === 'similar') pickSimilar();
         },
       };
@@ -315,5 +356,5 @@ export function openProduct(id = '', seed = {}) {
 function asText(p) {
   const s = W.setOf(p);
   const line = (k, v) => v && `${k}: ${v}`;
-  return [p.name, line('รหัส', p.code), line('กลุ่ม', p.group), line('ชุด', s?.name), line('จุดสังเกต', p.look), ...(s?.fields || []).map((f) => line(f.name, p.values?.[f.id])), line('ใช้ทำอะไร / สเปก', p.use), line('อุปกรณ์', p.gear), line('ตัวยึด', p.mount), p.note && `\n${B.toPlainText(B.parseBody(p.note))}`].filter(Boolean).join('\n');
+  return [p.name, line('รหัส', p.code), line('กลุ่ม', p.group), line('ชุด', s?.name), line('จุดสังเกต', p.look), ...(s?.fields || []).map((f) => line(f.name, p.values?.[f.id])), line('ใช้ทำอะไร / สเปก', p.use), line('ฟีเจอร์', p.feature), line('วัสดุ', p.material), line('อุปกรณ์', p.gear), line('ตัวยึด', p.mount), p.note && `\n${B.toPlainText(B.parseBody(p.note))}`].filter(Boolean).join('\n');
 }
