@@ -1,6 +1,6 @@
 // งานบริษัท: การ์ดสินค้า ชุดสินค้า ควิซ และการ์ดโปรแกรม / ที่มาข้อมูล
 //
-// product: { code, name, group, look (จุดสังเกต), use (ใช้ทำอะไร / สเปก), note, similar: [id ที่หน้าตาคล้ายกัน],
+// product: { code, name, group, look (จุดสังเกต), use (ใช้ทำอะไร / สเปก), gear (อุปกรณ์ที่ใช้ด้วย), mount (ตัวยึด), note, similar: [id ที่หน้าตาคล้ายกัน],
 //            setId (ชุดหน้าตาเหมือน), values: { [fieldId]: ค่าของหัวข้อในชุด },
 //            imageId, imageFileId, stat: { right, wrong, last } }
 // productSet: { name, common (ที่เหมือนกันทุกตัว), fields: [{ id, name }] (หัวข้อที่ต่างกัน), imageId, imageFileId }
@@ -204,6 +204,8 @@ export const COLUMNS = [
   ['use', 'ใช้ทำอะไร', /^(ใช้.*|สเปก.*|spec.*|คุณสมบัติ|รายละเอียด)$/i],
   ['note', 'โน้ต', /^(โน้ต|หมายเหตุ|note|remark)$/i],
   ['set', 'ชุด', /^(ชุด.*|ซีรีส์|series|family|set)$/i],
+  ['gear', 'อุปกรณ์', /^(อุปกรณ์.*|devices?|accessor(y|ies)|compatib.*)$/i],
+  ['mount', 'ตัวยึด', /^(ตัวยึด.*|mount(ing)?)$/i],
 ];
 
 // คืน { items, header, extras } แถวแรกเป็นหัวตารางไหม ดูจากชื่อคอลัมน์ ไม่งั้นใช้ลำดับ รหัส ชื่อ กลุ่ม จุดสังเกต ใช้ทำอะไร โน้ต ชุด
@@ -263,7 +265,7 @@ export function importProducts(items) {
         store.patch('products', id, fields);
         updated++;
       } else {
-        map.set(key, store.put('products', { group: '', look: '', use: '', note: '', similar: [], setId: '', values: {}, ...it, createdAt: Date.now() }).id);
+        map.set(key, store.put('products', { group: '', look: '', use: '', gear: '', mount: '', note: '', similar: [], setId: '', values: {}, ...it, createdAt: Date.now() }).id);
         added++;
       }
     }

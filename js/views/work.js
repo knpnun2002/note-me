@@ -172,7 +172,7 @@ const sub = (p) => [p.code, p.look].filter(Boolean).join(' · ') || p.group || '
 
 const haystack = (p) => {
   const s = W.setOf(p);
-  return [p.code, p.name, p.group, p.look, p.use, plain(p.note), s?.name, ...Object.values(p.values || {})].join(' ').toLowerCase();
+  return [p.code, p.name, p.group, p.look, p.use, p.gear, p.mount, plain(p.note), s?.name, ...Object.values(p.values || {})].join(' ').toLowerCase();
 };
 
 const productRow = (p, withSet = false) => {
@@ -413,6 +413,8 @@ function compareTable(ids, { open = false } = {}) {
     ...[...names.values()].map((n) => [n, (p) => W.fieldValue(p, n)]),
     ['กลุ่ม', 'group'],
     ['ใช้ทำอะไร', 'use'],
+    ['อุปกรณ์', 'gear'],
+    ['ตัวยึด', 'mount'],
     ['โน้ต', (p) => plain(p.note)],
   ]
     .filter(([, k]) => list.some((p) => val(p, k)))
@@ -474,7 +476,7 @@ function importSheet() {
   openSheet({
     title: 'วางสินค้าจาก Excel',
     body: `<form class="form" novalidate>
-      <p class="small">ลากเลือกตารางใน Excel แล้วคัดลอกมาวาง ถ้ามีหัวตาราง แอปจะจับคู่คอลัมน์ให้เอง ถ้าไม่มี ให้เรียงเป็น รหัส, ชื่อ, กลุ่ม, จุดสังเกต, ใช้ทำอะไร, โน้ต, ชุด</p>
+      <p class="small">ลากเลือกตารางใน Excel แล้วคัดลอกมาวาง ถ้ามีหัวตาราง แอปจะจับคู่คอลัมน์ให้เอง ถ้าไม่มี ให้เรียงเป็น รหัส, ชื่อ, กลุ่ม, จุดสังเกต, ใช้ทำอะไร, โน้ต, ชุด, อุปกรณ์, ตัวยึด</p>
       <p class="small muted">คอลัมน์ "ชุด" ใช้จัดสินค้าที่หน้าตาเหมือนกันเข้าชุดเดียวกัน ส่วนคอลัมน์อื่นที่แอปไม่รู้จัก (เช่น วัตต์ ขนาด) จะกลายเป็นหัวข้อเทียบของชุดนั้น ตัวที่ไม่มีชุดจะเก็บไว้ในโน้ต</p>
       <label class="field"><span>ตาราง</span><textarea class="paste-box" name="text" rows="8" wrap="off"></textarea></label>
       <div data-preview></div>

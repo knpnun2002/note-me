@@ -11,11 +11,13 @@ import { pickWord, pickProducts } from './pickers.js';
 import { photo, setPhoto, fillPhotos, keepPhoto } from './photos.js';
 import { compare, openSet } from './work.js';
 
-const FIELDS = ['code', 'look', 'use'];
+const FIELDS = ['code', 'look', 'use', 'gear', 'mount'];
+// หัวข้อที่ซ่อนไว้จนกว่าจะมีข้อมูลหรือแตะเพิ่ม
+const EXTRA = [['use', '🔧 ใช้ทำอะไร / สเปก'], ['gear', '📱 อุปกรณ์'], ['mount', '🧲 ตัวยึด'], ['similar', '🪞 หน้าตาคล้ายกับ']];
 
 // id ว่าง = สินค้าใหม่  seed: ค่าเริ่มต้น เช่น อยู่ในชุดไหน
 export function openProduct(id = '', seed = {}) {
-  let rec = id ? store.get('products', id) : { code: '', name: '', group: '', look: '', use: '', note: '', similar: [], setId: '', values: {}, ...seed };
+  let rec = id ? store.get('products', id) : { code: '', name: '', group: '', look: '', use: '', gear: '', mount: '', note: '', similar: [], setId: '', values: {}, ...seed };
   if (!rec) return;
   const fresh = !id;
   const quiet = { silent: true };
@@ -43,6 +45,10 @@ export function openProduct(id = '', seed = {}) {
       <section class="ps" data-sec="values" hidden><h3 class="ps-head"><span>📐</span><span data-setname></span></h3><div class="pv" data-values></div></section>
       <section class="ps" data-sec="use" hidden><h3 class="ps-head"><span>🔧</span><span>ใช้ทำอะไร / สเปก</span></h3>
         <textarea class="np-line" data-f="use" rows="1" placeholder="เช่น สูบน้ำบ่อลึก 20 เมตร" aria-label="ใช้ทำอะไร สเปก" enterkeyhint="next"></textarea></section>
+      <section class="ps" data-sec="gear" hidden><h3 class="ps-head"><span>📱</span><span>อุปกรณ์</span></h3>
+        <textarea class="np-line" data-f="gear" rows="1" placeholder="ใช้คู่กับอะไรได้ เช่น โทรศัพท์ กล้อง ขาตั้ง" aria-label="อุปกรณ์" enterkeyhint="next"></textarea></section>
+      <section class="ps" data-sec="mount" hidden><h3 class="ps-head"><span>🧲</span><span>ตัวยึด</span></h3>
+        <textarea class="np-line" data-f="mount" rows="1" placeholder="เช่น MagSafe คลิปหนีบ เกลียว 1/4" aria-label="ตัวยึด" enterkeyhint="next"></textarea></section>
       <section class="ps" data-sec="similar" hidden><h3 class="ps-head"><span>🪞</span><span>หน้าตาคล้ายกับ</span></h3>
         <div class="list card" data-similar></div><button class="ps-add" data-a="similar">${icon('plus', 16)} เลือกสินค้า</button></section>
       <div class="ps-more" data-more></div>
@@ -59,7 +65,7 @@ export function openProduct(id = '', seed = {}) {
       const note = kit.editor($('[data-doc]'), {
         qa: false,
         hint: () => 'จดอะไรเพิ่มก็ได้ ใส่หัวข้อ สี อิโมจิได้',
-        onTop: () => caretEnd(sec('use').hidden ? f.look : f.use),
+        onTop: () => caretEnd([f.mount, f.gear, f.use].find((x) => x.offsetParent) || f.look),
       });
       const set = () => (setId && store.get('productSets', setId)) || null;
 
@@ -68,6 +74,8 @@ export function openProduct(id = '', seed = {}) {
         code: f.code.value.trim(),
         look: f.look.value.trim(),
         use: f.use.value.trim(),
+        gear: f.gear.value.trim(),
+        mount: f.mount.value.trim(),
         note: note.get().body,
         group,
         setId,
@@ -76,7 +84,7 @@ export function openProduct(id = '', seed = {}) {
         similar,
         imageId,
       });
-      const isBlank = (v) => !v.name && !v.code && !v.look && !v.use && !v.note && !v.imageId && !v.similar.length && !Object.keys(v.values).length;
+      const isBlank = (v) => !v.name && !v.code && !v.look && !v.use && !v.gear && !v.mount && !v.note && !v.imageId && !v.similar.length && !Object.keys(v.values).length;
       const codeTwin = () => {
         const c = f.code.value.trim().toLowerCase();
         return c && W.products().find((o) => o.id !== rec.id && o.code?.toLowerCase() === c);
@@ -109,11 +117,12 @@ export function openProduct(id = '', seed = {}) {
       const near = () => similar.map((x) => store.get('products', x)).filter(Boolean);
 
       function drawSections() {
-        const show = { use: opened.has('use') || !!f.use.value.trim(), similar: opened.has('similar') || !!near().length };
+        const filled = (k) => (k === 'similar' ? !!near().length : !!f[k].value.trim());
+        const show = Object.fromEntries(EXTRA.map(([k]) => [k, opened.has(k) || filled(k)]));
         for (const k of Object.keys(show)) sec(k).hidden = !show[k];
         $('[data-similar]').hidden = !near().length;
         $('[data-similar]').innerHTML = near().map(row).join('');
-        const rest = [['use', '🔧 ใช้ทำอะไร / สเปก'], ['similar', '🪞 หน้าตาคล้ายกับ']].filter(([k]) => !show[k] && (k !== 'similar' || W.products().some((o) => o.id !== rec.id)));
+        const rest = EXTRA.filter(([k]) => !show[k] && (k !== 'similar' || W.products().some((o) => o.id !== rec.id)));
         $('[data-more]').innerHTML = rest.length ? `<span>เพิ่มเมื่ออยากเพิ่ม</span>${rest.map(([k, l]) => `<button class="ps-chip" data-a="open" data-k="${k}">${l}</button>`).join('')}` : '';
         fillPhotos($('[data-similar]'));
       }
@@ -145,7 +154,7 @@ export function openProduct(id = '', seed = {}) {
         const area = el.matches('.np-line');
         if (e.key === 'Enter' || (e.key === 'ArrowDown' && area && el.selectionStart === el.value.length)) {
           e.preventDefault();
-          const order = [f.code, f.look, ...page.querySelectorAll('[data-fid]'), f.use].filter((x) => x.offsetParent);
+          const order = [f.code, f.look, ...page.querySelectorAll('[data-fid]'), f.use, f.gear, f.mount].filter((x) => x.offsetParent);
           const next = order[order.indexOf(el) + 1];
           if (next) caretEnd(next);
           else note.focus('start');
@@ -280,8 +289,8 @@ export function openProduct(id = '', seed = {}) {
           else if (a === 'open') {
             opened.add(el.dataset.k);
             drawSections();
-            if (el.dataset.k === 'use') f.use.focus();
-            else pickSimilar();
+            if (el.dataset.k === 'similar') pickSimilar();
+            else f[el.dataset.k].focus();
           } else if (a === 'similar') pickSimilar();
         },
       };
@@ -306,5 +315,5 @@ export function openProduct(id = '', seed = {}) {
 function asText(p) {
   const s = W.setOf(p);
   const line = (k, v) => v && `${k}: ${v}`;
-  return [p.name, line('รหัส', p.code), line('กลุ่ม', p.group), line('ชุด', s?.name), line('จุดสังเกต', p.look), ...(s?.fields || []).map((f) => line(f.name, p.values?.[f.id])), line('ใช้ทำอะไร / สเปก', p.use), p.note && `\n${B.toPlainText(B.parseBody(p.note))}`].filter(Boolean).join('\n');
+  return [p.name, line('รหัส', p.code), line('กลุ่ม', p.group), line('ชุด', s?.name), line('จุดสังเกต', p.look), ...(s?.fields || []).map((f) => line(f.name, p.values?.[f.id])), line('ใช้ทำอะไร / สเปก', p.use), line('อุปกรณ์', p.gear), line('ตัวยึด', p.mount), p.note && `\n${B.toPlainText(B.parseBody(p.note))}`].filter(Boolean).join('\n');
 }
