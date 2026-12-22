@@ -104,6 +104,8 @@ async function start() {
 
   render();
   sync.init(redirect);
+  // ขอให้เบราว์เซอร์ไม่ลบข้อมูลของแอปเองตอนพื้นที่ใกล้เต็ม
+  navigator.storage?.persist?.().catch(() => {});
 
   if ('serviceWorker' in navigator && location.protocol === 'https:') {
     navigator.serviceWorker.register('./sw.js').catch((e) => console.warn('SW', e));

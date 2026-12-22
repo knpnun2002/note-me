@@ -112,6 +112,9 @@ export async function load() {
   for (const c of COLLECTIONS) doc[c] ??= {};
   ensureDefaults();
   await persist();
+  channel?.addEventListener('message', pull);
+  // iPhone พักหน้าที่ไม่ได้ดูไว้ อาจไม่ได้รับข่าวจากหน้าต่างอื่น กลับมาแล้วอ่านใหม่
+  document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && pull());
 }
 
 // id ของค่าเริ่มต้นคงที่ เพื่อไม่ให้แต่ละเครื่องสร้างซ้ำกันตอนซิงค์
@@ -156,10 +159,60 @@ function ensureDefaults() {
   }
 }
 
+// เปิดแอปไว้หลายหน้าต่าง แต่ละหน้าต่างถือข้อมูลทั้งก้อนของตัวเอง
+// ก่อนเขียนจึงต้องรวมกับของที่หน้าต่างอื่นเขียนไว้ก่อนเสมอ ไม่งั้นหน้าต่างที่เปิดค้างจะเขียนทับของใหม่หายทั้งหมด
+const channel = 'BroadcastChannel' in window ? new BroadcastChannel('noteme') : null;
+
+// รับ record ที่ใหม่กว่าเข้ามา คืน true ถ้ามีอะไรเปลี่ยน
+function absorb(other) {
+  let got = false;
+  for (const [c, rows] of Object.entries(other || {})) {
+    if (!rows || typeof rows !== 'object') continue;
+    const mine = (doc[c] ??= {});
+    for (const [id, r] of Object.entries(rows)) {
+      if (mine[id] && (mine[id].updatedAt || 0) >= (r.updatedAt || 0)) continue;
+      mine[id] = r;
+      got = true;
+    }
+  }
+  return got;
+}
+
+// อ่านกับเขียนอยู่ในธุรกรรมเดียวกัน หน้าต่างอื่นแทรกกลางไม่ได้
+async function writeDoc() {
+  const d = await db();
+  return new Promise((resolve, reject) => {
+    const tx = d.transaction('kv', 'readwrite');
+    const kv = tx.objectStore('kv');
+    let got = false;
+    const req = kv.get('doc');
+    req.onsuccess = () => {
+      got = absorb(req.result);
+      kv.put(doc, 'doc');
+    };
+    tx.oncomplete = () => resolve(got);
+    tx.onerror = tx.onabort = () => reject(tx.error);
+  });
+}
+
+const tell = (opts) => {
+  for (const fn of listeners) fn(opts);
+};
+
+// หน้าต่างอื่นเพิ่งบันทึก: เอาของใหม่มาแสดง
+async function pull() {
+  if (absorb(await kvGet('doc').catch(() => null))) tell({ fromSync: true });
+}
+
 let persistChain = Promise.resolve();
 function persist() {
-  const snapshot = doc;
-  persistChain = persistChain.then(() => kvSet('doc', snapshot)).catch((e) => console.error('persist failed', e));
+  persistChain = persistChain
+    .then(writeDoc)
+    .then((got) => {
+      channel?.postMessage('saved');
+      if (got) tell({ fromSync: true });
+    })
+    .catch((e) => console.error('persist failed', e));
   return persistChain;
 }
 
@@ -178,7 +231,7 @@ function changed(opts = {}) {
     return;
   }
   persist();
-  for (const fn of listeners) fn(opts);
+  tell(opts);
 }
 
 // ---------- อ่าน / เขียน record ----------
@@ -237,9 +290,7 @@ export function batch(fn, opts) {
 }
 
 // วาดหน้าจอใหม่ ทั้งที่ข้อมูลไม่ได้เปลี่ยน (หลังปิดหน้าที่บันทึกแบบเงียบ)
-export const redraw = () => {
-  for (const fn of listeners) fn({ viewOnly: true });
-};
+export const redraw = () => tell({ viewOnly: true });
 
 export const settings = () => doc.settings.app;
 export const setSettings = (fields, opts) => patch('settings', 'app', fields, opts);

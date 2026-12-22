@@ -69,7 +69,14 @@ export function openDocPage({ label, tools, titleHint, titleMax = 120, above = '
         <div class="np-bar" data-bar>${tools.map((k) => `<button type="button" data-tool="${k}">${icon(TOOLS[k][1], 20)}<span>${TOOLS[k][0]}</span></button>`).join('')}</div>
       </div>`,
     onMount(page, back) {
-      finish = build(page, back, setup);
+      try {
+        finish = build(page, back, setup);
+      } catch (e) {
+        // หน้าที่เปิดไม่สมบูรณ์จะไม่บันทึกสิ่งที่พิมพ์ ปิดไปเลยดีกว่าปล่อยให้พิมพ์ทิ้ง
+        console.error(e);
+        back();
+        toast('เปิดหน้านี้ไม่สำเร็จ ข้อมูลยังอยู่ครบ ปิดแอปแล้วเปิดใหม่อีกครั้ง');
+      }
     },
     onClose() {
       finish();

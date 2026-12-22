@@ -1,8 +1,8 @@
 // แคชไฟล์ของแอปไว้ให้เปิดได้แม้ออฟไลน์
-// เปิดจากแคชก่อนให้เร็ว แล้วโหลดเวอร์ชันใหม่เก็บไว้ใช้ครั้งถัดไป
-// แก้ CACHE ทุกครั้งที่อัปเดตแอปขึ้นเว็บ
+// ไฟล์ในแคชหนึ่งชุดต้องเป็นรุ่นเดียวกันทั้งหมด (ไฟล์เก่าปนใหม่ทำให้หน้าจดพังได้) จึงไม่อัปเดตทีละไฟล์
+// รุ่นใหม่ = โหลดชุดใหม่ทั้งชุดแล้วค่อยสลับ ต้องแก้ CACHE ทุกครั้งที่อัปเดตแอปขึ้นเว็บ
 
-const CACHE = 'noteme-v28';
+const CACHE = 'noteme-v30';
 const SHELL = [
   './',
   'index.html',
@@ -62,8 +62,21 @@ const SHELL = [
   'icons/apple-touch-icon.png',
 ];
 
+// เอาจากเว็บตรงๆ ไม่เอาไฟล์เก่าที่เบราว์เซอร์หรือ GitHub Pages จำไว้ (จำได้ถึง 10 นาที)
+async function download(cache, path) {
+  const res = await fetch(`${path}?v=${CACHE}`, { cache: 'reload' });
+  if (!res.ok) throw new Error(`${path} ${res.status}`);
+  await cache.put(path, new Response(await res.blob(), { headers: { 'Content-Type': res.headers.get('Content-Type') || '' } }));
+}
+
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  // โหลดไม่ครบทุกไฟล์ = ไม่สลับ ใช้รุ่นเดิมต่อไปก่อน
+  e.waitUntil(
+    caches
+      .open(CACHE)
+      .then((cache) => Promise.all(SHELL.map((path) => download(cache, path))))
+      .then(() => self.skipWaiting())
+  );
 });
 
 self.addEventListener('activate', (e) => {
@@ -84,15 +97,12 @@ self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET' || !CACHEABLE_HOSTS.includes(url.host)) return;
   e.respondWith(
     caches.open(CACHE).then(async (cache) => {
-      const key = e.request.mode === 'navigate' ? './' : e.request;
-      const cached = await cache.match(key, { ignoreSearch: e.request.mode === 'navigate' });
-      const fresh = fetch(e.request)
-        .then((res) => {
-          if (res.ok) cache.put(key, res.clone());
-          return res;
-        })
-        .catch(() => cached);
-      return cached || fresh;
+      const page = e.request.mode === 'navigate';
+      const cached = await cache.match(page ? './' : e.request, { ignoreSearch: page });
+      if (cached) return cached;
+      const res = await fetch(e.request);
+      if (res.ok && !page) cache.put(e.request, res.clone());
+      return res;
     })
   );
 });
