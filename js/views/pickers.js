@@ -113,8 +113,8 @@ export function pickWord({ title, placeholder, options, value = '', none = '', o
   });
 }
 
-// ติ๊กเลือกสินค้าหลายตัว onChange ได้รายการ id ทุกครั้งที่ติ๊ก
-export function pickProducts({ title, skip = [], selected = [], onChange }) {
+// ติ๊กเลือกสินค้าหลายตัว onChange ได้รายการ id ทุกครั้งที่ติ๊ก  onDone ได้รายการเมื่อกดปุ่มล่าง (กดปิด = ยกเลิก)
+export function pickProducts({ title, skip = [], selected = [], done = 'เสร็จ', onChange, onDone }) {
   const on = new Set(selected);
   const all = W.products().filter((o) => !skip.includes(o.id));
   // ตัวที่เลือกไว้แล้วอยู่บนสุด
@@ -123,8 +123,12 @@ export function pickProducts({ title, skip = [], selected = [], onChange }) {
     title,
     guard: false,
     body: `<div class="pick">${finder('ค้นหาชื่อหรือรหัส')}<div class="list card" data-list></div>
-      <div class="sheet-actions"><button type="button" class="btn btn-primary grow" data-close>เสร็จ</button></div></div>`,
-    onMount(sheet) {
+      <div class="sheet-actions"><button type="button" class="btn btn-primary grow" data-done>${esc(done)}</button></div></div>`,
+    onMount(sheet, close) {
+      sheet.querySelector('[data-done]').onclick = () => {
+        close();
+        onDone?.([...on]);
+      };
       const find = sheet.querySelector('[data-find]');
       const list = sheet.querySelector('[data-list]');
       const draw = () => {
@@ -132,7 +136,7 @@ export function pickProducts({ title, skip = [], selected = [], onChange }) {
         list.innerHTML =
           all
             .filter((o) => has(`${o.name} ${o.code || ''}`, words))
-            .map((o) => `<button type="button" class="row" data-id="${o.id}" aria-pressed="${on.has(o.id)}">${photo(o)}<span class="row-text"><span class="row-title">${esc(o.name)}</span><span class="row-sub">${esc([o.code, o.look].filter(Boolean).join(' · '))}</span></span><span class="tick ${on.has(o.id) ? 'on' : ''}">${icon('check', 16)}</span></button>`)
+            .map((o) => `<button type="button" class="row" data-id="${o.id}" aria-pressed="${on.has(o.id)}">${photo(o)}<span class="row-text"><span class="row-title">${esc(o.name)}</span><span class="row-sub">${esc([W.setOf(o) && `อยู่${W.setOf(o).name}`, o.code, o.look].filter(Boolean).join(' · '))}</span></span><span class="tick ${on.has(o.id) ? 'on' : ''}">${icon('check', 16)}</span></button>`)
             .join('') || '<p class="empty">ไม่พบสินค้า</p>';
         fillPhotos(list);
       };
@@ -146,7 +150,7 @@ export function pickProducts({ title, skip = [], selected = [], onChange }) {
         else on.add(id);
         row.setAttribute('aria-pressed', on.has(id));
         row.querySelector('.tick').classList.toggle('on', on.has(id));
-        onChange([...on]);
+        onChange?.([...on]);
       };
     },
   });

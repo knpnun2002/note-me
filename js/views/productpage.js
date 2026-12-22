@@ -115,7 +115,7 @@ export function openProduct(id = '', seed = {}) {
         const s = set();
         $('[data-chips]').innerHTML = `
           <button class="np-subject ${group ? '' : 'add'}" data-a="group" style="--c:var(--accent)">${group ? esc(group) : '+ กลุ่ม'}</button>
-          <button class="np-subject ${s ? '' : 'add'}" data-a="set" style="--c:#8b5cf6">${s ? `🗂️ ${esc(s.name)}` : '+ ชุดหน้าตาเหมือน'}</button>`;
+          <button class="np-subject ${s ? '' : 'add'}" data-a="${s ? 'set' : 'join'}" style="--c:#8b5cf6">${s ? `🗂️ ${esc(s.name)}` : '+ จับชุดกับตัวที่คล้ายกัน'}</button>`;
       }
       function drawValues() {
         const s = set();
@@ -333,8 +333,33 @@ export function openProduct(id = '', seed = {}) {
             if (el.dataset.k === 'similar') pickSimilar();
             else (f[el.dataset.k] || tagInput(el.dataset.k)).focus();
           } else if (a === 'similar') pickSimilar();
+          else if (a === 'join') joinSet();
         },
       };
+
+      // สินค้าตัวเดี่ยว: ติ๊กตัวที่คล้ายกันแล้วกดจับชุด ตัวที่เคยติ๊ก "คล้ายกับ" ไว้ถูกเลือกให้ก่อน
+      function joinSet() {
+        save();
+        if (!rec.id) return toast('พิมพ์ชื่อสินค้าก่อน แล้วค่อยจับชุด');
+        pickProducts({
+          title: 'อยู่ชุดเดียวกับตัวไหน',
+          skip: [rec.id],
+          selected: similar,
+          done: 'จับชุด',
+          onDone(ids) {
+            if (!ids.length) return;
+            const s = W.groupProducts([rec.id, ...ids], quiet);
+            if (!s) return toast('ตัวที่เลือกอยู่คนละชุด เลือกจากชุดเดียว');
+            rec = store.get('products', rec.id);
+            setId = s.id;
+            values = {};
+            similar = [...(rec.similar || [])];
+            relink();
+            save();
+            toast(`อยู่ใน "${s.name}" แล้ว · ${W.members(s.id).length} รุ่น`);
+          },
+        });
+      }
 
       function pickSimilar() {
         pickProducts({

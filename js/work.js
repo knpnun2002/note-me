@@ -121,6 +121,26 @@ export function saveSet(set, rows) {
   return saved;
 }
 
+// จับชุดจากหน้าสินค้าตัวเดี่ยว ids ตัวแรกคือตัวที่กดจับ ถ้าตัวที่เลือกมีชุดอยู่แล้วก็เข้าชุดนั้น ไม่มีก็สร้างชุดใหม่
+// คืน null = ตัวที่เลือกอยู่คนละชุด (ไม่ย้ายใครออกจากชุดเดิมให้เอง)
+export function groupProducts(ids, opts) {
+  const list = ids.map((id) => store.get('products', id)).filter(Boolean);
+  const found = [...new Set(list.map((p) => setOf(p)?.id).filter(Boolean))];
+  if (list.length < 2 || found.length > 1) return null;
+  let set = found[0] && store.get('productSets', found[0]);
+  store.batch(() => {
+    if (!set) {
+      const base = `ชุด ${list.map(typedName).find(Boolean) || NO_NAME}`.slice(0, 55);
+      let name = base;
+      for (let n = 2; findSet(name); n++) name = `${base} ${n}`;
+      set = ensureSet(name);
+    }
+    for (const p of list) if (p.setId !== set.id) store.patch('products', p.id, { setId: set.id, values: {} });
+    tidySimilar(set.id);
+  }, opts);
+  return set;
+}
+
 export function deleteSet(id) {
   store.batch(() => {
     for (const p of store.all('products')) if (p.setId === id) store.patch('products', p.id, { setId: '', values: {} });
