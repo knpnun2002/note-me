@@ -31,6 +31,8 @@ async function copyText(text, done = 'คัดลอกแล้ว') {
   }
 }
 
+const copyPrompt = () => copyText(K.studyPrompt(), 'คัดลอกคำสั่งแล้ว วางใน Claude Project หรือ Gemini Gem ได้เลย');
+
 export function render(root) {
   root.innerHTML = `
     <header class="page-head"><h1>เรียนรู้</h1>
@@ -69,7 +71,7 @@ export function render(root) {
       case 'subject':
         return editSubject(store.get('subjects', el.dataset.id));
       case 'prompt':
-        return copyText(K.promptFor(store.get('subjects', el.dataset.id)), 'คัดลอกคำสั่งแล้ว วางใน Claude Project หรือ Gemini Gem ได้เลย');
+        return copyPrompt();
     }
   };
 }
@@ -167,6 +169,8 @@ function notesTab() {
   const unchecked = K.notes().filter((n) => n.checked === false).length;
   const chips = [['all', 'ทั้งหมด'], ...(unchecked || filter === 'check' ? [['check', `ยังไม่ได้เช็ก ${unchecked}`]] : []), ...K.subjects().map((s) => [s.id, `${s.icon} ${s.name}`]), ['', `${K.GENERAL.icon} ทั่วไป`]];
   return `
+    <button class="btn prompt-btn" data-act="prompt">${icon('copy', 18)} คัดลอกคำสั่งให้ AI</button>
+    <p class="hint center">วางใน Claude Project หรือ Gemini Gem ครั้งเดียว ใช้ได้ทุกวิชา</p>
     <label class="search-box">${icon('search', 18)}<input type="search" placeholder="ค้นหาในคลังความรู้" value="${esc(query)}" data-search aria-label="ค้นหา"></label>
     <div class="filter-chips">${chips.map(([id, l]) => `<button class="fchip ${id === filter ? 'sel' : ''}" data-act="filter" data-id="${id}">${esc(l)}</button>`).join('')}</div>
     <div class="note-cards" data-notes>${noteList()}</div>`;
@@ -176,13 +180,12 @@ function notesTab() {
 
 function subjectsTab() {
   return `
-    <p class="hint top">คัดลอกคำสั่งของแต่ละวิชาไปวางในคำสั่งของ Claude Project หรือ Gemini Gem ครั้งเดียว จากนั้นพิมพ์ "สรุปลง Note Me" ได้ทุกครั้ง</p>
+    <p class="hint top">คำสั่งให้ AI อยู่ที่แท็บคลังความรู้ ปุ่มเดียวใช้ได้ทุกวิชา เพิ่มหรือแก้วิชาแล้วให้คัดลอกไปวางใหม่</p>
     ${K.subjects()
       .map((s) => {
         const links = [s.claude && 'Claude', s.gemini && 'Gemini'].filter(Boolean).join(' และ ');
         return `<div class="card"><button class="row" data-act="subject" data-id="${s.id}">${tile(s)}
-          <span class="row-text"><span class="row-title">${esc(s.name)}</span><span class="row-sub">${links ? `มีลิงก์ ${links}` : 'ยังไม่ได้ใส่ลิงก์ห้องเรียน'} · ${K.subjectStats(s.id).notes} เรื่อง</span></span>${icon('edit', 18)}</button>
-          <button class="add-row line-top" data-act="prompt" data-id="${s.id}">${icon('copy', 18)} คัดลอกคำสั่งสำเร็จรูป</button></div>`;
+          <span class="row-text"><span class="row-title">${esc(s.name)}</span><span class="row-sub">${links ? `มีลิงก์ ${links}` : 'ยังไม่ได้ใส่ลิงก์ห้องเรียน'} · ${K.subjectStats(s.id).notes} เรื่อง</span></span>${icon('edit', 18)}</button></div>`;
       })
       .join('')}`;
 }
@@ -259,7 +262,7 @@ function startStudy(s) {
       ${link(safeUrl(s.gemini), 'https://gemini.google.com/app', 'Gemini')}
       <button class="btn" data-go>${icon('timer', 18)} จับเวลาอย่างเดียว</button>
       <button class="btn" data-ticked>${icon('check', 18)} เรียนแล้ววันนี้ ไม่จับเวลา</button>
-      <button class="link" data-copy>คัดลอกคำสั่งสำเร็จรูปของวิชานี้</button>
+      <button class="link" data-copy>คัดลอกคำสั่งให้ AI</button>
     </div>`,
     onMount(sheet, close) {
       sheet.addEventListener('click', (e) => {
@@ -274,7 +277,7 @@ function startStudy(s) {
           });
           close();
           toast(ticked.length ? `ติ๊ก "${ticked.join(', ')}" ให้แล้ว` : 'บันทึกการเรียนแล้ว');
-        } else if (e.target.closest('[data-copy]')) copyText(K.promptFor(s), 'คัดลอกคำสั่งแล้ว');
+        } else if (e.target.closest('[data-copy]')) copyPrompt();
       });
     },
   });

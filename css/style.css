@@ -1133,7 +1133,8 @@ button.budget-item { display: block; width: 100%; text-align: left; }
 .fchip { flex: none; padding: 6px 12px; border: 1px solid var(--line); border-radius: 99px; background: var(--surface); font-size: 13.5px; }
 .fchip.sel { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 500; }
 .warn { color: var(--warn); }
-.add-row.line-top { border-top: 1px solid var(--line); }
+.prompt-btn { width: 100%; }
+.prompt-btn + .hint { margin: 6px 0 12px; }
 .field .emoji-input, .emoji-input { flex: none; width: 56px; padding: 0; text-align: center; font-size: 22px; }
 .field textarea { padding: 10px 12px; line-height: 1.5; resize: vertical; }
 .field textarea:focus { outline: none; border-color: var(--accent); }
