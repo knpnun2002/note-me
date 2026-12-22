@@ -1,15 +1,16 @@
-// หน้าแพลน: วันนี้ / ปฏิทิน / Inbox / โปรเจกต์ (แบ่งเฟส) (+ ป้ายกำกับ, บอร์ด)
+// หน้าแพลน: วันนี้ (แถบ 7 วัน, 3 เรื่องสำคัญ, แบ่งช่วงวัน) / ปฏิทินเดือน / Inbox / โปรเจกต์ (แบ่งเฟส) (+ ป้ายกำกับ, บอร์ด)
 // เพิ่มงานด้วยการพิมพ์ภาษาธรรมชาติ, ปัดขวา = เสร็จ, ปัดซ้าย = เลื่อนวัน, ลากที่จุดจับเพื่อจัดลำดับ
 
 import * as store from '../store.js';
 import * as T from '../tasks.js';
 import { parseQuickAdd } from '../quickadd.js';
-import { esc, uid, today, addDays, weekStart, weekday, parseKey, toKey, fmtDate, dayDiff, TH_DAYS, TH_DAYS_SHORT, TH_MONTHS_SHORT, COLORS } from '../utils.js';
+import { esc, uid, today, addDays, weekStart, weekday, parseKey, toKey, fmtDate, dayDiff, TH_DAYS, TH_DAYS_SHORT, COLORS } from '../utils.js';
 import { icon, openSheet, confirmBox, toast, progress, emptyState, ring, colorPicker, startSwipe } from '../ui.js';
 import * as Life from '../life.js';
 import { areaSelect, pickLife } from './life.js';
 import { openFocus } from './focus.js';
-import { viewCalendar, calendarAction, calendarDate } from './plancal.js';
+import { viewCalendar, calendarAction, calendarDate, tasksBetween, ghostList } from './plancal.js';
+import { pickEmoji } from '../emoji.js';
 import { downloadTaskIcs } from '../reminders.js';
 
 let tab = 'today';
@@ -17,7 +18,8 @@ let openProjectId = null;
 let openLabel = null;
 let showDone = false;
 let showProjDone = false;
-let hideOverdue = false;
+let showOverdue = false;
+let pickedDay = null; // วันที่เลือกในแถบ 7 วัน (null = วันนี้)
 let suppressClick = false;
 
 const TABS = { today: 'วันนี้', calendar: 'ปฏิทิน', inbox: 'Inbox', projects: 'โปรเจกต์' };
@@ -44,6 +46,7 @@ export function render(root) {
       tab = tabBtn.dataset.tab;
       openProjectId = null;
       openLabel = null;
+      pickedDay = null;
       return render(root);
     }
     const el = e.target.closest('[data-act]');
@@ -61,23 +64,25 @@ export function render(root) {
         showDone = !showDone;
         return render(root);
       case 'toggle-overdue':
-        hideOverdue = !hideOverdue;
+        showOverdue = !showOverdue;
         return render(root);
+      case 'overdue-today':
+        return moveOverdue(today());
       case 'reschedule-overdue':
-        return pickDate({ date: today() }, ({ date }) => {
-          store.batch(() => T.overdueTasks().forEach((t) => store.patch('tasks', t.id, { date })));
-          toast('เลื่อนงานค้างแล้ว');
-        }, { allowRecur: false });
+        return pickDate({ date: today() }, ({ date }) => moveOverdue(date), { allowRecur: false });
+      case 'day':
+        pickedDay = el.dataset.date === today() ? null : el.dataset.date;
+        return render(root);
+      case 'pick-stars':
+        return pickStars(curDay());
       case 'undo-log': {
         const t = store.get('tasks', el.dataset.task);
         if (t?.done) T.uncomplete(t);
         return;
       }
-      case 'tc-mode':
       case 'tc-pick':
       case 'tc-nav':
-      case 'tc-jump':
-        if (calendarAction(el.dataset.act, el, root)) render(root);
+        if (calendarAction(el.dataset.act, el)) render(root);
         return;
       case 'goto-inbox':
         tab = 'inbox';
@@ -123,7 +128,7 @@ export function render(root) {
 
 // บริบทของปุ่ม + ตามหน้าที่เปิดอยู่ งานใหม่จะได้ค่าเริ่มต้นที่ตรงกับหน้านั้น
 function context() {
-  if (tab === 'today') return { date: today() };
+  if (tab === 'today') return { date: curDay() < today() ? today() : curDay() };
   if (tab === 'calendar') return { date: calendarDate() };
   if (tab === 'projects' && openProjectId) return { projectId: openProjectId };
   if (tab === 'projects' && openLabel) return { labels: [openLabel] };
@@ -135,6 +140,7 @@ export function taskAction(act, t) {
   if (!t) return false;
   if (act === 'toggle') toggleTask(t);
   else if (act === 'open') openTask(t);
+  else if (act === 'later') postpone(t);
   else return false;
   return true;
 }
@@ -155,32 +161,57 @@ function completeWithAnimation(item, t) {
   setTimeout(() => toggleTask(t), 260);
 }
 
+// เลื่อนวันแล้วกดเลิกทำได้
+function postpone(t) {
+  const prev = { date: t.date ?? null, time: t.time ?? null, recur: t.recur ?? null, star: t.star ?? null };
+  pickDate(t, (v) => {
+    store.patch('tasks', t.id, v);
+    if (v.date === prev.date && v.time === prev.time) return;
+    toast(v.date ? `ย้ายไป ${T.dueInfo(v.date, v.time).label}` : 'เอาวันที่ออกแล้ว', () => store.patch('tasks', t.id, prev));
+  });
+}
+
+function moveOverdue(date) {
+  const list = T.overdueTasks().map((t) => [t.id, t.date]);
+  const move = (to) => store.batch(() => list.forEach(([id, from]) => store.patch('tasks', id, { date: to === undefined ? from : to })));
+  move(date);
+  toast(date ? `ย้ายงานค้าง ${list.length} งานแล้ว · ${T.dueInfo(date).label}` : 'เอาวันที่ของงานค้างออกแล้ว', () => move());
+}
+
 // ---------- แถวงาน ----------
 
-export function taskRow(t, { showProject = true, showDate = true, sortable = false } = {}) {
+// บรรทัดเดียวเป็นหลัก: เวลา อิโมจิ ชื่องาน แล้วรายละเอียดเล็กๆ ชิดขวา บรรทัดสองมีเฉพาะวันที่และป้าย
+// starDay: แถวอยู่ในกล่องเรื่องสำคัญของวันนั้น, now: เวลาปัจจุบัน ใช้บอกงานที่เลยเวลาแล้ว
+export function taskRow(t, { showProject = true, showDate = true, sortable = false, starDay = null, now = '' } = {}) {
   const p = T.prio(t);
-  const due = showDate ? T.dueInfo(t.date, t.time) : t.time ? { label: t.time, cls: 'time' } : null;
+  const done = starDay ? T.starDone(t, starDay) : !!t.done;
+  const due = showDate ? T.dueInfo(t.date, t.time) : null;
   const subs = T.subtasks(t.id);
   const proj = showProject ? T.project(t.projectId) : null;
   const meta = [];
-  if (due || t.recur) meta.push(`<span class="due ${due?.cls || ''}">${icon('plan', 12)}${esc(due?.label || '')}${t.recur ? icon('repeat', 12) : ''}</span>`);
-  if (subs.length) meta.push(`<span>${icon('subtask', 12)}${subs.filter((s) => s.done).length}/${subs.length}</span>`);
+  if (due) meta.push(`<span class="due ${due.cls}">${icon('plan', 12)}${esc(due.label)}</span>`);
   for (const l of t.labels || []) meta.push(`<span class="lbl">@${esc(l)}</span>`);
-  if (proj) meta.push(`<span class="proj"><i style="background:${proj.color}"></i>${esc(proj.name)}</span>`);
-  const desc = (t.note || '').split('\n')[0];
+  const side = [];
+  if (subs.length) side.push(`<span>${icon('subtask', 13)}${subs.filter((s) => s.done).length}/${subs.length}</span>`);
+  if (t.note) side.push(`<span title="มีคำอธิบาย">${icon('list', 13)}</span>`);
+  if (t.recur) side.push(`<span title="${esc(T.recurLabel(t.recur))}">${icon('repeat', 13)}</span>`);
+  if (proj) side.push(`<span class="proj" title="${esc(proj.name)}"><i style="background:${proj.color}"></i><span class="proj-name">${esc(proj.name)}</span></span>`);
 
   return `<div class="task-item" data-id="${t.id}">
     <div class="swipe-bg" aria-hidden="true"><span class="sw-done">${icon('check', 18)} เสร็จ</span><span class="sw-date">เลื่อนวัน ${icon('plan', 18)}</span></div>
-    <div class="row task-row ${t.done ? 'is-done' : ''}">
-      <button class="tcheck p${p} ${t.done ? 'on' : ''}" data-act="toggle" aria-pressed="${!!t.done}" aria-label="ทำเสร็จ">${icon('check', 14)}</button>
+    <div class="row task-row ${done ? 'is-done' : ''}">
+      <button class="tcheck p${p} ${done ? 'on' : ''}" ${done && !t.done ? 'disabled' : 'data-act="toggle"'} aria-pressed="${done}" aria-label="ทำเสร็จ">${icon('check', 14)}</button>
       <button class="row-main" data-act="open">
+        ${!showDate && t.time ? `<span class="t-time ${!done && now && t.time < now ? 'past' : ''}">${t.time}</span>` : ''}
+        ${t.icon ? `<span class="t-emoji">${esc(t.icon)}</span>` : ''}
         <span class="row-text">
           <span class="t-title">${esc(t.title)}</span>
-          ${desc ? `<span class="t-desc">${esc(desc)}</span>` : ''}
           ${meta.length ? `<span class="t-meta">${meta.join('')}</span>` : ''}
         </span>
+        ${side.length ? `<span class="t-side">${side.join('')}</span>` : ''}
       </button>
-      ${sortable ? `<span class="drag-handle" data-drag aria-label="ลากเพื่อจัดลำดับ">${icon('grip', 16)}</span>` : ''}
+      ${done ? '' : `<button class="t-later" data-act="later" aria-label="เลื่อนวัน" title="เลื่อนวัน">${icon('later', 18)}</button>`}
+      ${sortable && (showDate || !t.time) ? `<span class="drag-handle" data-drag aria-label="ลากเพื่อจัดลำดับ">${icon('grip', 16)}</span>` : ''}
     </div>
   </div>`;
 }
@@ -196,47 +227,163 @@ export function taskList(tasks, opts = {}, ctx = null) {
   </div>`;
 }
 
-// ---------- วันนี้ ----------
+// ---------- วันนี้ (และวันอื่นในแถบ 7 วัน) ----------
+
+const curDay = () => pickedDay || today();
+const nowTime = () => new Date().toTimeString().slice(0, 5);
 
 function viewToday() {
   const t = today();
-  const overdue = T.overdueTasks();
-  const list = T.tasksOn(t);
-  const done = T.doneTasksOn(t);
-  const g = T.goals();
+  const d = curDay();
+  const isToday = d === t;
+  const now = isToday ? nowTime() : '';
+  const all = T.tasksOn(d);
+  const stars = T.starsOn(d);
+  const rest = all.filter((x) => !stars.includes(x));
+  const done = T.doneTasksOn(d);
+  const ws = weekStart(d);
+  const get = tasksBetween(ws, addDays(ws, 6));
+  const { ghosts } = get(d);
+  const empty = !all.length && !stars.length && !ghosts.length && !done.length;
+
   return `
-    <div class="view-head">
-      <div><h2>วันนี้</h2><span class="muted small">วัน${TH_DAYS[weekday(t)]}ที่ ${fmtDate(t)}</span></div>
-      <button class="goal-pill ${done.length >= g.daily ? 'hit' : ''}" data-act="stats" aria-label="เป้าวันนี้">${icon('check', 14)} ${done.length}/${g.daily}</button>
-    </div>
-    ${
-      overdue.length
-        ? `<div class="section-label row-between">
-            <button class="link-plain fold ${hideOverdue ? 'closed' : ''}" data-act="toggle-overdue">เลยกำหนด <span class="neg">${overdue.length}</span></button>
-            <button class="link" data-act="reschedule-overdue">เลื่อนทั้งหมด</button>
-          </div>
-          ${hideOverdue ? '' : taskList(overdue, {})}
-          <h3 class="section-label">วันนี้</h3>`
-        : ''
-    }
-    ${list.length || overdue.length ? '' : `<div class="all-clear">ไม่มีงานวันนี้ 🌿<span class="muted small">กดปุ่ม + หรือพิมพ์ "พรุ่งนี้ 9 โมง" ตอนเพิ่มงานได้เลย</span></div>`}
-    ${taskList(list, { showDate: false, sortable: true }, { date: t })}
-    ${done.length ? doneSection(done) : ''}
+    ${dayStrip(ws, d, get)}
+    ${dayCard(d, all, done, now)}
+    ${isToday ? overdueBar() : ''}
+    ${starSection(d, stars, rest)}
+    ${T.DAY_PARTS.map((part) => {
+      const list = rest.filter((x) => T.partOf(x.time) === part.id);
+      if (!list.length) return '';
+      const cur = isToday && part.id !== 'any' && part.id === T.partOf(now);
+      return `<h3 class="section-label part-label"><span class="part-emoji">${part.emoji}</span>${part.name}${cur ? '<span class="now-tag">ตอนนี้</span>' : ''}<span class="part-n">${list.length} งาน</span></h3>
+        ${taskList(list, { showDate: false, sortable: part.id === 'any', now })}`;
+    }).join('')}
+    ${ghosts.length ? `<h3 class="section-label part-label"><span class="part-emoji">🔁</span>งานทำซ้ำที่จะถึง</h3>${ghostList(ghosts)}` : ''}
+    ${empty ? `<div class="all-clear">${isToday ? 'วันนี้ยังว่างอยู่ 🌿' : 'ยังไม่มีงาน 🌿'}<span class="muted small">พิมพ์ "โทรหาลูกค้า บ่าย 2" ตอนเพิ่มงาน งานจะไปอยู่ช่องบ่ายให้เอง</span></div>` : ''}
+    ${d < t ? '' : `<div class="list card add-card">${addRow({ date: d })}</div>`}
+    ${done.length ? doneSection(done, d < t) : ''}
   `;
 }
 
-function doneSection(logs) {
+function dayStrip(ws, d, get) {
+  const t = today();
+  return `<div class="week-strip plan-strip">
+    <button class="icon-btn sm" data-act="day" data-date="${addDays(d, -7)}" aria-label="สัปดาห์ก่อน">${icon('left')}</button>
+    ${Array.from({ length: 7 }, (_, i) => {
+      const x = addDays(ws, i);
+      const { tasks, ghosts } = get(x);
+      const n = tasks.length + ghosts.length;
+      return `<button class="day-pill ${x === t ? 'today' : ''} ${x === d ? 'sel' : ''}" data-act="day" data-date="${x}" aria-pressed="${x === d}" aria-label="วัน${TH_DAYS[weekday(x)]} ${fmtDate(x)} ${n} งาน">
+        <span class="dow">${TH_DAYS_SHORT[weekday(x)]}</span><span class="num">${parseKey(x).getDate()}</span>
+        <span class="dots">${'<i></i>'.repeat(Math.min(3, n))}</span></button>`;
+    }).join('')}
+    <button class="icon-btn sm" data-act="day" data-date="${addDays(d, 7)}" aria-label="สัปดาห์ถัดไป">${icon('right')}</button>
+  </div>`;
+}
+
+function dayCard(d, all, done, now) {
+  const t = today();
+  const date = `วัน${TH_DAYS[weekday(d)]}ที่ ${fmtDate(d)}`;
+  if (d !== t) {
+    const diff = dayDiff(t, d);
+    const rel = diff === 1 ? 'พรุ่งนี้' : diff === -1 ? 'เมื่อวาน' : diff > 0 ? `อีก ${diff} วัน` : `${-diff} วันก่อน`;
+    return `<div class="card day-card other"><div class="day-card-main"><small>${rel}</small><b>${date}</b>
+      <span>${[all.length ? `${diff < 0 ? 'ยังไม่เสร็จ ' : ''}${all.length} งาน` : '', done.length ? `เสร็จ ${done.length} งาน` : ''].filter(Boolean).join(' · ') || 'ไม่มีงาน'}</span></div>
+      <button class="btn btn-sm" data-act="day" data-date="${t}">กลับมาวันนี้</button></div>`;
+  }
+  const next = all.find((x) => x.time && x.time >= now);
+  const total = all.length + done.length;
+  const head = all.length ? `เหลืออีก ${all.length} งาน` : done.length ? 'ครบทุกงานแล้ว 🎉' : 'วันนี้ยังว่าง';
+  return `<div class="card day-card"><div class="day-card-main"><small>${date}</small><b>${head}</b>
+      ${
+        next
+          ? `<button class="day-next" data-id="${next.id}" data-act="open">ถัดไป <b>${next.time}</b> ${esc(next.title)}</button>`
+          : `<span>${all.length ? 'ไม่มีนัดเวลาแล้ว หยิบงานไหนก่อนก็ได้' : done.length ? `วันนี้ทำไป ${done.length} งาน` : 'พักได้เต็มที่ หรือเพิ่มงานสักอย่าง'}</span>`
+      }</div>
+    <button class="day-ring" data-act="stats" aria-label="เสร็จ ${done.length} จาก ${total} งาน ดูความคืบหน้า">${ring(total ? done.length / total : 0)}<small>เสร็จ ${done.length}/${total}</small></button></div>`;
+}
+
+// งานค้างย่อเป็นแถบเดียว ไม่บังงานของวันนี้ (ใช้ในปฏิทินด้วย)
+export function overdueBar() {
+  const list = T.overdueTasks();
+  if (!list.length) return '';
+  return `<div class="late-bar">
+      <button class="late-main fold ${showOverdue ? '' : 'closed'}" data-act="toggle-overdue" aria-expanded="${showOverdue}">⏰ งานค้าง ${list.length} งาน</button>
+      <button class="late-btn" data-act="overdue-today">ย้ายมาวันนี้</button>
+    </div>
+    ${showOverdue ? `${taskList(list, {})}<div class="late-more"><button class="link" data-act="reschedule-overdue">ย้ายทั้งหมดไปวันอื่น</button></div>` : ''}`;
+}
+
+// ---------- 3 เรื่องสำคัญ (เลือกเอง ไม่เลือกก็ได้) ----------
+
+function starSection(d, stars, rest) {
+  if (!stars.length) {
+    const some = rest.length || (d === today() && T.overdueTasks().length);
+    return d >= today() && some ? `<button class="star-cta" data-act="pick-stars">⭐ เลือก ${T.MAX_STARS} เรื่องสำคัญ${d === today() ? 'ของวันนี้' : ''}</button>` : '';
+  }
+  const done = stars.filter((x) => T.starDone(x, d)).length;
+  return `<h3 class="section-label part-label"><span class="part-emoji">⭐</span>เรื่องสำคัญ<span class="part-n">${done === stars.length ? 'ครบแล้ว 🎉' : `${done}/${stars.length}`}</span>
+      ${d >= today() && done < T.MAX_STARS ? '<button class="link" data-act="pick-stars">เปลี่ยน</button>' : ''}</h3>
+    <div class="tasks stars">${stars.map((x) => taskRow(x, { showDate: false, starDay: d, now: d === today() ? nowTime() : '' })).join('')}</div>`;
+}
+
+function pickStars(d) {
+  const kept = T.starsOn(d).filter((x) => T.starDone(x, d)).length;
+  const max = T.MAX_STARS - kept;
+  const list = [...T.tasksOn(d), ...(d === today() ? T.overdueTasks() : [])];
+  const chosen = new Set(T.starsOn(d).filter((x) => !T.starDone(x, d)).map((x) => x.id));
+  openSheet({
+    title: d === today() ? 'เรื่องสำคัญของวันนี้' : `เรื่องสำคัญ ${fmtDate(d)}`,
+    body: `<p class="hint top">เลือกได้ ${max} เรื่อง${kept ? ` (เสร็จไปแล้ว ${kept})` : ''} ที่ถ้าทำเสร็จ ก็ถือว่าวันนั้นคุ้มแล้ว</p>
+      <div class="list card star-pick">${list
+        .map((x) => {
+          const late = x.date < d;
+          return `<button type="button" class="row" data-star="${x.id}"><span class="tick">${icon('check', 14)}</span>
+            <span class="row-text"><span class="t-title">${x.icon ? `${esc(x.icon)} ` : ''}${esc(x.title)}</span>
+              ${late ? '<span class="t-meta"><span class="due overdue">งานค้าง เลือกแล้วจะย้ายมาวันนี้</span></span>' : x.time ? `<span class="t-meta"><span>${x.time}</span></span>` : ''}</span></button>`;
+        })
+        .join('')}</div>
+      <div class="sheet-actions"><button type="button" class="btn btn-primary grow" data-ok></button></div>`,
+    onMount(sheet, close) {
+      const ok = sheet.querySelector('[data-ok]');
+      const draw = () => {
+        sheet.querySelectorAll('[data-star]').forEach((b) => {
+          const on = chosen.has(b.dataset.star);
+          b.setAttribute('aria-pressed', on);
+          b.querySelector('.tick').classList.toggle('on', on);
+        });
+        ok.textContent = chosen.size ? `ตกลง (${chosen.size}/${max})` : 'ไม่ปักเรื่องสำคัญ';
+      };
+      draw();
+      sheet.querySelector('.star-pick').onclick = (e) => {
+        const id = e.target.closest('[data-star]')?.dataset.star;
+        if (!id) return;
+        if (!chosen.delete(id)) {
+          if (chosen.size >= max) return toast(`เลือกได้ ${max} เรื่อง เอาอันอื่นออกก่อน`);
+          chosen.add(id);
+        }
+        draw();
+      };
+      ok.onclick = () => {
+        close();
+        T.setStars(d, [...chosen]);
+      };
+    },
+  });
+}
+
+function doneSection(logs, open = false) {
   return `
-    <button class="section-label link-plain fold ${showDone ? '' : 'closed'}" data-act="toggle-done">เสร็จแล้ววันนี้ (${logs.length})</button>
+    ${open ? `<h3 class="section-label">เสร็จแล้ว (${logs.length})</h3>` : `<button class="section-label link-plain fold ${showDone ? '' : 'closed'}" data-act="toggle-done">เสร็จแล้ว (${logs.length})</button>`}
     ${
-      showDone
+      open || showDone
         ? `<div class="list card">${logs
             .map((l) => {
               const t = store.get('tasks', l.taskId);
               const undoable = t?.done;
               return `<div class="row done-row">
                 <button class="tcheck on" ${undoable ? `data-act="undo-log" data-task="${t.id}" aria-label="ยกเลิกเสร็จ"` : 'disabled'}>${icon('check', 14)}</button>
-                <span class="row-text"><span class="t-title">${esc(l.title)}</span>${t?.recur ? `<span class="t-meta"><span>${icon('repeat', 12)} ${esc(T.recurLabel(t.recur))}</span></span>` : ''}</span>
+                <span class="row-text"><span class="t-title">${t?.icon ? `${esc(t.icon)} ` : ''}${esc(l.title)}</span>${t?.recur ? `<span class="t-meta"><span>${icon('repeat', 12)} ${esc(T.recurLabel(t.recur))}</span></span>` : ''}</span>
               </div>`;
             })
             .join('')}</div>`
@@ -261,8 +408,22 @@ function viewProjects() {
   if (openProjectId) return viewProject(T.project(openProjectId));
   if (openLabel) return viewLabel(openLabel);
   const labels = T.allLabels();
+  // โปรเจกต์ที่ยังไม่มีอะไรเลยย่อเป็นแถว ไม่กินทั้งจอ
+  const isEmpty = (p) => !T.projectProgress(p.id).total && !T.openCount(p.id) && !T.sections(p.id).length;
+  const all = T.projects();
+  const empty = all.filter(isEmpty);
   return `
-    ${T.projects().map(projectCard).join('')}
+    ${all.filter((p) => !isEmpty(p)).map(projectCard).join('')}
+    ${
+      empty.length
+        ? `<div class="list card proj-empty">${empty
+            .map(
+              (p) => `<button class="row" data-act="open-project" data-pid="${p.id}"><span class="emoji-tile" style="--c:${p.color}">${esc(p.icon || '📁')}</span>
+                <span class="row-text"><span class="row-title">${esc(p.name)}</span></span><span class="muted small">ยังไม่มีงาน</span>${icon('right', 16)}</button>`
+            )
+            .join('')}</div>`
+        : ''
+    }
     <button class="add-section" data-act="new-project">${icon('plus', 18)} เพิ่มโปรเจกต์</button>
     <div class="list card proj-inbox">
       <button class="row" data-act="goto-inbox">
@@ -298,10 +459,10 @@ function projectCard(p) {
   ].filter(Boolean);
   return `<button class="card pad proj-card" data-act="open-project" data-pid="${p.id}">
     <span class="proj-card-top"><span class="emoji-tile" style="--c:${p.color}">${esc(p.icon || '📁')}</span>
-      <span class="row-text"><span class="row-title">${esc(p.name)}</span><span class="row-sub">${esc(sub.join(' · '))}${late ? ` · <span class="neg">เลยกำหนด ${late} เฟส</span>` : ''}</span></span>
+      <span class="row-text"><span class="row-title">${esc(p.name)}</span><span class="row-sub">${esc(sub.join(' · '))}</span></span>
       <b class="proj-pct">${all.total ? `${Math.round(all.pct * 100)}%` : ''}</b></span>
     ${progress(all.pct, p.color)}
-    <span class="muted small">${all.total ? `เสร็จ ${all.done}/${all.total} งาน` : 'ยังไม่มีงาน'}</span>
+    <span class="muted small">${all.total ? `เสร็จ ${all.done}/${all.total} งาน` : T.openCount(p.id) ? 'มีแต่งานทำซ้ำ' : 'ยังไม่มีงาน'}${late ? ` · <span class="neg">เลยกำหนด ${late} เฟส</span>` : ''}</span>
   </button>`;
 }
 
@@ -419,11 +580,13 @@ function viewLabel(label) {
 // ---------- ปัดซ้ายขวา (มือถือ): ขวา = เสร็จ, ซ้าย = เลื่อนวัน ----------
 
 function swipeTask(e, item) {
+  // งานทำซ้ำที่เสร็จของวันนั้นแล้ว ปัดอีกจะไปโดนรอบหน้า
+  if (item.querySelector('.tcheck:disabled')) return;
   const task = () => store.get('tasks', item.dataset.id);
   startSwipe(e, item, {
     rowSel: '.task-row',
     onRight: () => task() && completeWithAnimation(item, task()),
-    onLeft: () => task() && pickDate(task(), (v) => store.patch('tasks', item.dataset.id, v)),
+    onLeft: () => task() && postpone(task()),
   });
 }
 
@@ -498,6 +661,7 @@ export function openQuickAdd(ctx = {}) {
     priority: 4,
     areaId: '',
     lifeGoalId: '',
+    icon: '',
     projectId: ctx.projectId ?? null,
     sectionId: ctx.sectionId ?? null,
     labels: [...(ctx.labels || [])],
@@ -508,11 +672,12 @@ export function openQuickAdd(ctx = {}) {
   openSheet({
     title: 'เพิ่มงาน',
     body: `<form class="qa" novalidate>
-      <input name="text" class="qa-input" placeholder="เช่น ส่งรายงาน พรุ่งนี้ บ่าย 2 #งาน p1" autocomplete="off" enterkeyhint="send" autofocus>
+      <div class="qa-line"><button type="button" class="qa-emoji" data-tool="icon" aria-label="ใส่อิโมจิ"></button>
+        <input name="text" class="qa-input" placeholder="เช่น ส่งรายงาน บ่าย 2" autocomplete="off" enterkeyhint="send" autofocus></div>
+      <div class="qa-days" role="group" aria-label="วันที่"></div>
       <div class="qa-chips" data-chips></div>
       <textarea name="note" class="qa-note" rows="1" placeholder="คำอธิบาย (ถ้ามี)"></textarea>
       <div class="qa-tools">
-        <button type="button" class="chip-btn" data-tool="date">${icon('plan', 16)} วันที่</button>
         <button type="button" class="chip-btn" data-tool="priority">${icon('flag', 16)} ความสำคัญ</button>
         <button type="button" class="chip-btn" data-tool="project">${icon('hash', 16)} โปรเจกต์</button>
         <button type="button" class="chip-btn" data-tool="labels">${icon('tag', 16)} ป้าย</button>
@@ -525,17 +690,22 @@ export function openQuickAdd(ctx = {}) {
       const form = sheet.querySelector('form');
       const input = form.elements.text;
       const chipsEl = sheet.querySelector('[data-chips]');
+      const daysEl = sheet.querySelector('.qa-days');
+      const emojiBtn = sheet.querySelector('.qa-emoji');
+      const days = quickDays().slice(0, 3);
 
       // ค่าที่พิมพ์ในข้อความชนะค่าที่เลือกจากปุ่ม
       const compute = () => {
         const p = parseQuickAdd(input.value, { ignore });
         const proj = p.project ? findProject(p.project) : null;
         const projectId = p.project ? proj?.id ?? null : state.projectId;
+        // พิมพ์แค่เวลา ตัวแปลภาษาจะเดาเป็นวันนี้ ให้ใช้วันที่เลือกไว้ก่อน
+        const typedDate = p.raws.date.length || p.recur ? p.date : null;
         return {
           p,
           title: p.title,
-          date: p.noDate ? null : p.date ?? state.date,
-          time: p.noDate ? null : p.time ?? (p.date ? null : state.time),
+          date: p.noDate ? null : typedDate ?? state.date ?? p.date,
+          time: p.noDate ? null : p.time ?? (typedDate ? null : state.time),
           recur: p.recur ?? state.recur,
           priority: p.priority ?? state.priority,
           projectId,
@@ -551,7 +721,12 @@ export function openQuickAdd(ctx = {}) {
         const proj = T.project(v.projectId);
         const due = T.dueInfo(v.date, v.time);
         const parts = [];
-        if (due) parts.push(chip('date', `${icon('plan', 13)} ${esc(due.label)}`));
+        const quick = days.some(([, d]) => d === v.date);
+        daysEl.innerHTML = `${days.map(([label, d]) => `<button type="button" data-day="${d}" class="${v.date === d ? 'sel' : ''}" aria-pressed="${v.date === d}">${label}</button>`).join('')}
+          <button type="button" data-tool="date" class="${v.date && !quick ? 'sel' : ''}">${icon('plan', 16)} ${v.date && !quick ? esc(T.dueInfo(v.date).label) : 'เลือกวัน'}</button>`;
+        emojiBtn.innerHTML = state.icon ? esc(state.icon) : icon('smile', 22);
+        // วันที่ตรงกับปุ่มด้านบนแล้ว ไม่ต้องขึ้นซ้ำ นอกจากมีเวลาด้วย
+        if (due && v.time) parts.push(chip('date', `${icon('plan', 13)} ${esc(due.label)}`));
         if (v.recur) parts.push(chip('recur', `${icon('repeat', 13)} ${esc(T.recurLabel(v.recur))}`));
         if (v.priority < 4) parts.push(chip('priority', `<i class="pdot" style="background:${T.PRIORITIES[v.priority].color}"></i>${T.PRIORITIES[v.priority].name}`));
         if (v.newProject) parts.push(chip('project', `${icon('hash', 13)} สร้าง "${esc(v.newProject)}"`));
@@ -596,9 +771,29 @@ export function openQuickAdd(ctx = {}) {
         input.focus();
       };
 
-      sheet.querySelector('.qa-tools').onclick = (e) => {
+      form.onclick = (e) => {
+        const day = e.target.closest('[data-day]')?.dataset.day;
         const tool = e.target.closest('[data-tool]')?.dataset.tool;
+        if (!day && !tool) return;
         const v = compute();
+        if (day) {
+          // วันที่พิมพ์ไว้ในข้อความถูกแทนด้วยปุ่มที่กด (กดซ้ำ = ไม่ระบุวัน) งานทำซ้ำเริ่มรอบแรกตั้งแต่วันที่กด
+          for (const raw of [...v.p.raws.date, ...v.p.raws.recur]) input.value = input.value.replace(raw, '').replace(/\s{2,}/g, ' ');
+          const off = v.date === day && !v.recur;
+          Object.assign(state, { date: off ? null : v.recur ? T.firstOccurrence(v.recur, day) : day, time: off ? null : v.p.time ? null : state.time, recur: off ? null : v.recur });
+          drawChips();
+          return input.focus();
+        }
+        if (tool === 'icon')
+          return pickEmoji({
+            title: 'อิโมจิของงาน',
+            remove: state.icon ? 'ไม่ใช้อิโมจิ' : '',
+            onPick: (x) => {
+              state.icon = x;
+              drawChips();
+              input.focus();
+            },
+          });
         if (tool === 'date')
           pickDate(v, (r) => {
             Object.assign(state, r);
@@ -645,6 +840,7 @@ export function openQuickAdd(ctx = {}) {
         }
         store.put('tasks', {
           title: v.title,
+          icon: state.icon,
           note: form.elements.note.value.trim(),
           date: v.date,
           time: v.date ? v.time : null,
@@ -675,17 +871,18 @@ export function openQuickAdd(ctx = {}) {
 
 // ---------- ตัวเลือกวันที่ / ความสำคัญ / โปรเจกต์ / ป้าย ----------
 
-export function pickDate(cur, onPick, { allowRecur = true } = {}) {
+// วันที่เลือกบ่อย ใช้ทั้งตอนเพิ่มงานและเลื่อนวัน
+function quickDays() {
   const t = today();
   const wd = weekday(t);
-  const weekend = addDays(t, wd === 6 ? 7 : wd === 0 ? 6 : 6 - wd);
-  const quick = [
-    ['วันนี้', t],
-    ['พรุ่งนี้', addDays(t, 1)],
-    ['สุดสัปดาห์นี้', weekend],
-    ['สัปดาห์หน้า', addDays(weekStart(t), 7)],
-    ['ไม่มีวันที่', null],
-  ];
+  // วันศุกร์: "พรุ่งนี้" คือเสาร์นี้อยู่แล้ว จึงเสนอวันอาทิตย์แทน / วันเสาร์อาทิตย์: เสาร์ถัดไป
+  const sat = wd === 5 ? ['อาทิตย์นี้', addDays(t, 2)] : wd === 6 ? ['เสาร์หน้า', addDays(t, 7)] : wd === 0 ? ['เสาร์หน้า', addDays(t, 6)] : ['เสาร์นี้', addDays(t, 6 - wd)];
+  return [['วันนี้', t], ['พรุ่งนี้', addDays(t, 1)], sat, ['สัปดาห์หน้า', addDays(weekStart(t), 7)]];
+}
+
+export function pickDate(cur, onPick, { allowRecur = true } = {}) {
+  const t = today();
+  const quick = [...quickDays(), ['ไม่มีวันที่', null]];
   const r = cur.recur;
   const base = cur.date || t;
   const presets = {
@@ -854,12 +1051,18 @@ export function openTask(t) {
         box.innerHTML = `
           <div class="td-head">
             <button class="tcheck p${p} ${t.done ? 'on' : ''}" data-a="toggle" aria-label="ทำเสร็จ">${icon('check', 14)}</button>
+            <button class="qa-emoji" data-a="icon" aria-label="อิโมจิของงาน">${t.icon ? esc(t.icon) : icon('smile', 22)}</button>
             <input class="td-title" data-f="title" value="${esc(t.title)}" aria-label="ชื่องาน">
           </div>
           <textarea class="td-note" rows="2" data-f="note" placeholder="คำอธิบาย">${esc(t.note || '')}</textarea>
           <div class="td-props">
             <button class="td-prop" data-a="date">${icon('plan')}<span>วันที่</span>
               <b class="due ${due?.cls || ''}">${due ? esc(due.label) : 'ไม่มี'}${t.recur ? ` · ${esc(T.recurLabel(t.recur))}` : ''}</b></button>
+            ${
+              t.done || t.parentId || !t.date || t.date < today()
+                ? ''
+                : `<button class="td-prop" data-a="star" aria-pressed="${t.star === t.date}">${icon('star')}<span>เรื่องสำคัญ</span><b>${t.star === t.date ? '⭐ ปักไว้แล้ว' : 'ยังไม่ปัก'}</b></button>`
+            }
             <button class="td-prop" data-a="priority"><span class="pflag" style="color:${T.PRIORITIES[p].color}">${icon('flag')}</span><span>ความสำคัญ</span>
               <b>${T.PRIORITIES[p].name} · ${T.PRIORITIES[p].label}</b></button>
             <button class="td-prop" data-a="project">${icon('hash')}<span>อยู่ใน</span><b>${esc(where())}</b></button>
@@ -937,6 +1140,14 @@ export function openTask(t) {
           return draw();
         }
         if (a === 'date') return pickDate(t, (v) => (store.patch('tasks', t.id, v), draw()));
+        if (a === 'icon')
+          return pickEmoji({ title: 'อิโมจิของงาน', remove: t.icon ? 'ไม่ใช้อิโมจิ' : '', onPick: (x) => (store.patch('tasks', t.id, { icon: x }), draw()) });
+        if (a === 'star') {
+          const on = t.star === t.date;
+          if (!on && T.starsOn(t.date).length >= T.MAX_STARS) return toast(`วันนั้นปักครบ ${T.MAX_STARS} เรื่องแล้ว`);
+          store.patch('tasks', t.id, { star: on ? null : t.date });
+          return draw();
+        }
         if (a === 'priority') return pickPriority(T.prio(t), (priority) => (store.patch('tasks', t.id, { priority }), draw()));
         if (a === 'project')
           return pickProject(t, (v) => {

@@ -17,6 +17,8 @@ const PATHS = {
   check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
   trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
   arrow: '<path d="M5 12h14M13 6l6 6-6 6"/>',
+  later: '<path d="M21 11V7a2.5 2.5 0 0 0-2.5-2.5h-13A2.5 2.5 0 0 0 3 7v11.5A2.5 2.5 0 0 0 5.5 21H11M3 9.5h18M8 2.5v4M16 2.5v4"/><path d="M14 17.5h7M18 14.5l3 3-3 3"/>',
+  star: '<path d="m12 3.5 2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9l-5.2 2.8 1-5.9-4.3-4.1 5.9-.8z"/>',
   repeat: '<path d="M17 3l3 3-3 3"/><path d="M4 11V9a3 3 0 0 1 3-3h13"/><path d="M7 21l-3-3 3-3"/><path d="M20 13v2a3 3 0 0 1-3 3H4"/>',
   goal: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>',
   cloud: '<path d="M7 18.5h10a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.1 9.6 4.5 4.5 0 0 0 7 18.5z"/>',
@@ -248,7 +250,8 @@ export function confirmBox(message, { title = 'ยืนยัน', ok = 'ยื
 }
 
 let toastTimer;
-export function toast(message) {
+// undo: ถ้าใส่มา จะมีปุ่ม "เลิกทำ" และอยู่นานขึ้น
+export function toast(message, undo) {
   let el = document.getElementById('toast');
   if (!el) {
     el = document.createElement('div');
@@ -257,9 +260,20 @@ export function toast(message) {
     document.body.append(el);
   }
   el.textContent = message;
+  el.classList.toggle('has-undo', !!undo);
+  if (undo) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = 'เลิกทำ';
+    btn.onclick = () => {
+      el.classList.remove('show');
+      undo();
+    };
+    el.append(btn);
+  }
   el.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove('show'), 2200);
+  toastTimer = setTimeout(() => el.classList.remove('show'), undo ? 5000 : 2200);
 }
 
 // แถบสีความคืบหน้า

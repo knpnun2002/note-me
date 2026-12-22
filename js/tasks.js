@@ -1,7 +1,8 @@
 // งานแบบ Todoist: โปรเจกต์ หมวด ความสำคัญ งานย่อย งานทำซ้ำ ป้ายกำกับ และประวัติงานที่เสร็จ
 //
 // task: { title, note, date?, time?, projectId?, sectionId?, parentId?, priority 1–4,
-//         labels: [], recur?, order, done, doneAt, createdAt }
+//         labels: [], recur?, order, done, doneAt, createdAt, icon?, star? }
+// star: วันที่ปักเป็น "3 เรื่องสำคัญ" มีผลเฉพาะตอนตรงกับ date เลื่อนงานไปวันอื่นแล้วดาวหลุดเอง
 // recur: { kind: 'daily'|'weekly'|'monthly'|'yearly', interval?, days?: [0..6], day? }
 // taskLog: บันทึกทุกครั้งที่ทำเสร็จ (งานทำซ้ำเสร็จได้หลายครั้ง) ใช้กับประวัติและสถิติ
 
@@ -84,6 +85,34 @@ export function orderBetween(prev, next) {
   if (prev) return orderOf(prev) + 1000;
   if (next) return orderOf(next) - 1000;
   return nextOrder();
+}
+
+// ---------- ช่วงวัน และ 3 เรื่องสำคัญ ----------
+
+export const DAY_PARTS = [
+  { id: 'am', emoji: '🌅', name: 'เช้า' },
+  { id: 'pm', emoji: '☀️', name: 'บ่าย' },
+  { id: 'eve', emoji: '🌙', name: 'เย็นและค่ำ' },
+  { id: 'any', emoji: '🍃', name: 'ทำตอนไหนก็ได้' },
+];
+export const partOf = (time) => (!time ? 'any' : time < '12:00' ? 'am' : time < '17:00' ? 'pm' : 'eve');
+
+export const MAX_STARS = 3;
+
+// งานทำซ้ำที่ทำเสร็จแล้ว date เลื่อนไปรอบหน้า จึงดูจากประวัติของวันนั้นแทน
+export const starDone = (t, day) => !!t.done || (t.date !== day && !!store.get('taskLog', `${t.id}|${day}`));
+export const starsOn = (day) =>
+  query((t) => !t.parentId && t.star === day && (t.date === day || starDone(t, day)));
+
+// ตั้ง 3 เรื่องสำคัญของวันนั้น (งานค้างที่เลือกมาจะย้ายมาวันนั้นด้วย)
+export function setStars(day, ids) {
+  store.batch(() => {
+    for (const t of starsOn(day)) if (!starDone(t, day) && !ids.includes(t.id)) store.patch('tasks', t.id, { star: null });
+    for (const id of ids) {
+      const t = store.get('tasks', id);
+      if (t && (t.star !== day || t.date !== day)) store.patch('tasks', id, { star: day, date: day });
+    }
+  });
 }
 
 // ---------- ทำเสร็จ / งานทำซ้ำ ----------
