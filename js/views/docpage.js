@@ -34,7 +34,7 @@ export function swatches(kind, sel = '') {
     .join('')}</div>`;
 }
 
-// tools: ชื่อปุ่มในแถบ  inner: ส่วนที่อยู่ใต้ชื่อเรื่อง  above: ส่วนที่อยู่เหนือชื่อเรื่อง
+// tools: ชื่อปุ่มในแถบ  inner: ส่วนที่อยู่ใต้ชื่อเรื่อง  above: ส่วนที่อยู่เหนือชื่อเรื่อง  cls: คลาสของเนื้อหา
 // setup(kit) คืน {
 //   id()        id ในคลัง ('' = ยังไม่ได้สร้าง)
 //   collect()   ค่าทั้งหมดบนหน้า (แปลงเป็น JSON ได้) ใช้เทียบว่ามีอะไรเปลี่ยนไหม
@@ -45,7 +45,7 @@ export function swatches(kind, sel = '') {
 //   ready()     เปิดหน้าเสร็จแล้ว (วางเคอร์เซอร์)
 //   afterTitle() กด Enter ที่ชื่อเรื่อง  · end() ตอนปิดหน้า
 // }
-export function openDocPage({ label, tools, titleHint, titleMax = 120, above = '', inner, setup }) {
+export function openDocPage({ label, tools, titleHint, titleMax = 120, above = '', cls = '', inner, setup }) {
   let finish = () => {};
   openPage({
     label,
@@ -58,7 +58,7 @@ export function openDocPage({ label, tools, titleHint, titleMax = 120, above = '
         <button class="icon-btn" data-a="more" aria-label="ตัวเลือก">${icon('more')}</button>
       </header>
       <div class="np-scroll" data-scroll>
-        <div class="np-inner">
+        <div class="np-inner ${cls}">
           ${above}
           <textarea class="np-title" data-title rows="1" maxlength="${titleMax}" placeholder="${titleHint}" aria-label="${titleHint}" enterkeyhint="next"></textarea>
           ${inner}

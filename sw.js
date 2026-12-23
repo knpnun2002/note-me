@@ -2,7 +2,7 @@
 // ไฟล์ในแคชหนึ่งชุดต้องเป็นรุ่นเดียวกันทั้งหมด (ไฟล์เก่าปนใหม่ทำให้หน้าจดพังได้) จึงไม่อัปเดตทีละไฟล์
 // รุ่นใหม่ = โหลดชุดใหม่ทั้งชุดแล้วค่อยสลับ ต้องแก้ CACHE ทุกครั้งที่อัปเดตแอปขึ้นเว็บ
 
-const CACHE = 'noteme-v35';
+const CACHE = 'noteme-v36';
 const SHELL = [
   './',
   'index.html',
@@ -29,6 +29,7 @@ const SHELL = [
   'js/emoji.js',
   'js/timer.js',
   'js/work.js',
+  'js/programsum.js',
   'js/life.js',
   'js/views/dashboard.js',
   'js/views/habits.js',
@@ -54,6 +55,7 @@ const SHELL = [
   'js/views/work.js',
   'js/views/workprograms.js',
   'js/views/programpage.js',
+  'js/views/programpaste.js',
   'js/views/productpage.js',
   'js/views/life.js',
   'js/views/summary.js',

@@ -1236,8 +1236,19 @@ button.budget-item { display: block; width: 100%; text-align: left; }
 .compare th, .compare td { padding: 9px 8px; vertical-align: top; text-align: left; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .compare td { min-width: 110px; white-space: pre-wrap; }
 .compare thead th { text-align: center; font-weight: 600; }
-.compare tbody th { width: 76px; font-size: 12.5px; font-weight: 400; color: var(--muted); }
+.compare tbody th { width: 76px; min-width: 76px; font-size: 12.5px; font-weight: 400; color: var(--muted); }
 .compare .differ td { background: var(--accent-soft); font-weight: 500; }
+.compare-wrap:has(.can-edit) { scroll-padding-left: 84px; }
+.can-edit tr > th:first-child { position: sticky; left: 0; z-index: 1; background: var(--bg); }
+.can-edit tbody td { height: 1px; padding: 0; cursor: pointer; }
+.can-edit tbody td.editing { min-width: 190px; background: var(--surface); box-shadow: inset 0 0 0 2px var(--accent); cursor: text; }
+.cmp-cell { display: flex; flex-direction: column; justify-content: flex-start; width: 100%; height: 100%; min-height: 40px; padding: 9px 8px; text-align: left; font: inherit; color: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
+.cmp-cell.empty { font-size: 13px; font-weight: 400; color: var(--muted); }
+.cmp-input { display: block; width: 100%; min-height: 40px; padding: 8px; border: 0; outline: 0; resize: none; overflow: hidden; background: none; font: inherit; font-size: 16px; font-weight: 400; color: inherit; }
+.cmp-head { padding: 0; text-align: left; font: inherit; color: inherit; overflow-wrap: anywhere; }
+.cmp-head svg { vertical-align: -1px; color: var(--accent); }
+.cmp-add { margin: 6px 0 0 -2px; }
+@media (hover: hover) { .can-edit td:not(.editing):hover .cmp-cell { box-shadow: inset 0 0 0 1px #a9c4f8; } }
 .import-row { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 8px 12px; margin-bottom: 6px; border-radius: 10px; background: var(--surface-2); font-size: 14px; }
 .import-row small { color: var(--muted); }
 .quiz-choices { display: grid; gap: 8px; }
@@ -1615,6 +1626,43 @@ button.budget-item { display: block; width: 100%; text-align: left; }
 .rel-roles { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .rel-roles input { flex: 1; min-width: 8em; }
 .rel-roles input::-webkit-calendar-picker-indicator { display: none !important; }
+
+/* หน้าโปรแกรม: แต่ละหัวข้อเป็นการ์ดของตัวเอง ไล่อ่านทีละเรื่อง */
+.np-scroll:has(> .prog) { background: var(--bg); }
+.prog .ps { margin-top: 12px; padding: 14px 16px 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.prog .ps-head { margin-bottom: 8px; font-size: 16.5px; color: var(--text); }
+.prog .ps-head > span:first-child:not(:only-child) { font-size: 19px; }
+.prog .ps-ref { padding: 14px 0 0; border: 0; background: none; }
+.prog .map-card { border: 0; padding: 0; }
+.prog .rel { background: var(--bg); }
+.prog .rel:last-of-type { margin-bottom: 4px; }
+.prog .ps-chip { background: var(--surface); }
+.prog .ps[data-sec=asks] { border-color: #f5dfa8; background: #fffaeb; }
+.rel-more > span { display: block; }
+.rel-more > span:empty { display: none; }
+.rel-who { color: #33406b; font-size: 14px; }
+.map-who { font-size: 11px !important; font-weight: 400 !important; fill: var(--muted) !important; }
+/* ชื่อตาราง / ชื่อสิ่งที่คำนวณ เป็นแถบสี แยกแต่ละอันออกจากกัน */
+.doc.bands .b[data-t=h2] { margin-top: 16px; margin-bottom: 4px; padding: 6px 12px; border-radius: 10px; background: #f4f0ff; font-size: 16px; }
+.doc.bands.calc .b[data-t=h2] { background: var(--accent-soft); }
+.doc.bands .b[data-t=h2]:first-child { margin-top: 0; }
+.doc.bands .b[data-t=h2].empty::after { top: 6px; left: 12px; }
+@media (max-width: 600px) { .np-inner.prog { padding-left: 12px; padding-right: 12px; } .prog .np-title, .prog .np-line[data-f=does], .prog .np-meta, .prog .ps-more { margin-left: 6px; } }
+
+/* วางสรุปโปรแกรม */
+.ai-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 4px 0 14px; }
+.pp-part { border: 1px solid var(--line); border-radius: 14px; padding: 0 14px; background: var(--surface); }
+.pp-part summary { display: flex; align-items: center; gap: 8px; min-height: 46px; cursor: pointer; list-style: none; }
+.pp-part summary::-webkit-details-marker { display: none; }
+.pp-part summary b { font-weight: 600; }
+.pp-part summary .ic { margin-left: auto; color: var(--muted); }
+.pp-part[open] summary .ic { transform: rotate(180deg); }
+.pp-part .seg { margin-bottom: 10px; }
+.pp-part .doc { padding-bottom: 14px; font-size: 15px; }
+.pp-links { display: grid; gap: 12px; }
+.pp-links h3 { margin: 0; font-size: 16px; font-weight: 600; }
+.pp-links .hint { margin: -8px 0 0; }
+.pp-link > span b { color: var(--text); font-size: 15px; font-weight: 600; }
 
 /* หน้าต่างเลือกการ์ด */
 .pick { display: grid; gap: 10px; }

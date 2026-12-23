@@ -99,6 +99,7 @@ export function programsTab() {
   const dept = mapDept && store.get('programs', mapDept);
   const chips = (act, items, sel) => `<div class="filter-chips ${act === 'map-role' ? 'sub' : ''}">${items.map(([v, text]) => `<button class="fchip ${v === sel ? 'sel' : ''}" data-act="${act}" data-v="${esc(v)}">${esc(text)}</button>`).join('')}</div>`;
   return `
+    <div class="ai-row"><button class="btn" data-act="paste-sum">${icon('paste', 18)} วางสรุปจาก AI</button><button class="btn" data-act="copy-prompt">${icon('copy', 18)} คัดลอกคำสั่ง</button></div>
     ${
       hasMap
         ? `<div class="row-between section-label"><span>แผนผังการเชื่อมต่อ</span>${one ? '' : '<button class="link" data-act="map-one">ดูทีละโปรแกรม</button>'}</div>
@@ -136,22 +137,25 @@ export function centerMaps(root) {
 // เส้นส่งข้อมูล (ทึบ) และข้อในวิธีใช้ที่พาไปอีกโปรแกรม (ประสีส้ม) คู่เดียวกันหลายเส้นรวมเป็นเส้นเดียว
 function edgesOf(list) {
   const pairs = new Map();
-  const add = (type, from, to, text) => {
+  const add = (type, from, to, text, who) => {
     if (from === to || !store.get('programs', to)) return;
     const k = `${type}:${from}>${to}`;
-    if (!pairs.has(k)) pairs.set(k, { type, from, to, labels: [] });
+    if (!pairs.has(k)) pairs.set(k, { type, from, to, labels: [], who: new Set() });
     if (text) pairs.get(k).labels.push(text);
+    if (who) pairs.get(k).who.add(who);
   };
   for (const p of list) {
-    for (const l of p.links || []) add('data', p.id, l.to, l.label);
+    for (const l of p.links || []) add('data', p.id, l.to, l.label, l.who);
     for (const s of W.stepsOut(p)) add('step', p.id, s.to, `ข้อ ${s.n}${s.text ? ` ${inlineText(s.text)}` : ''}`);
   }
   return pairs;
 }
 
-const boxSvg = (p, { x, y }, cls = '') => `<g data-act="program" ${cls === 'center' ? '' : 'data-a="visit"'} data-id="${p.id}" class="map-node kind-${W.kindOf(p)} ${p.mine ? 'mine' : ''} ${p.stub ? 'stub' : ''} ${cls}" role="button" tabindex="0" aria-label="${esc(p.name)}">
+// under: บรรทัดเล็กใต้ชื่อ (แผนกที่ส่งมา / รับไป)
+const boxSvg = (p, { x, y }, cls = '', under = '') => `<g data-act="program" ${cls === 'center' ? '' : 'data-a="visit"'} data-id="${p.id}" class="map-node kind-${W.kindOf(p)} ${p.mine ? 'mine' : ''} ${p.stub ? 'stub' : ''} ${cls}" role="button" tabindex="0" aria-label="${esc(p.name)}">
         <rect x="${x}" y="${y}" width="${BOX.w}" height="${BOX.h}" rx="12"/>
-        <text x="${x + BOX.w / 2}" y="${y + BOX.h / 2 + 5}" text-anchor="middle">${esc(`${W.nodeIcon(p)} ${cut(p.name, 14)}`)}</text></g>`;
+        <text x="${x + BOX.w / 2}" y="${y + BOX.h / 2 + (under ? -3 : 5)}" text-anchor="middle">${esc(`${W.nodeIcon(p)} ${cut(p.name, 14)}`)}</text>
+        ${under ? `<text x="${x + BOX.w / 2}" y="${y + BOX.h / 2 + 14}" text-anchor="middle" class="map-who">${esc(cut(under, 22))}</text>` : ''}</g>`;
 
 const labelSvg = (x, y, text) => `<text x="${x}" y="${y}" text-anchor="middle" class="map-label">${esc(text)}</text>`;
 
@@ -170,24 +174,37 @@ function legendOf(nodes, edges) {
 
 // แผนผังของการ์ดใบเดียว: ที่มาอยู่บน ตัวมันอยู่กลาง ปลายทางอยู่ล่าง คืนค่าว่างถ้ายังไม่เชื่อมกับตัวไหน
 // วางแถวละสองกล่อง เส้นวิ่งตรงกลางระหว่างกล่อง เชื่อมกี่ตัวก็พอดีจอมือถือ
+// ที่เดียวกันที่ทั้งส่งมาและรับไป (เช่น ฐานข้อมูลที่อ่านแล้วเขียนกลับ) มีสองกล่อง บนกับล่าง จะได้ไล่จากบนลงล่างได้
 export function soloMap(id) {
   const me = id && store.get('programs', id);
   const edges = me ? [...edgesOf(W.programs()).values()].filter((e) => e.from === id || e.to === id) : [];
   if (!edges.length) return '';
+  const otherOf = (e) => (e.from === id ? e.to : e.from);
+  const isData = (other, into) => edges.some((e) => e.type === 'data' && otherOf(e) === other && (e.to === id) === into);
+  // กล่อง: 'in:' (อยู่บน) หรือ 'out:' (อยู่ล่าง) + id  ข้อในวิธีใช้ไปอยู่กับกล่องส่งข้อมูลที่มีอยู่ก่อน
   const near = new Map();
   for (const e of edges) {
-    const other = e.from === id ? e.to : e.from;
-    near.set(other, [...(near.get(other) || []), e]);
+    const other = otherOf(e);
+    const into = e.to === id;
+    const above = e.type === 'step' && isData(other, true) !== isData(other, false) ? isData(other, true) : into;
+    const key = `${above ? 'in' : 'out'}:${other}`;
+    near.set(key, [...(near.get(key) || []), e]);
   }
-  // การส่งข้อมูลบอกตำแหน่งก่อน ข้อในวิธีใช้เป็นตัวรอง
-  const isTop = (list) => (list.some((e) => e.type === 'data') ? list.some((e) => e.type === 'data' && e.to === id) : list.some((e) => e.to === id));
-  const top = [...near.keys()].filter((o) => isTop(near.get(o)));
+  const top = [...near.keys()].filter((o) => o.startsWith('in:'));
   const low = [...near.keys()].filter((o) => !top.includes(o));
   const gap = 44;
   const width = BOX.w * 2 + gap + 16;
   const cx = width / 2;
+  const nodeOf = (o) => store.get('programs', o.slice(o.indexOf(':') + 1));
+  const whoOf = (o) => [...new Set(near.get(o).flatMap((e) => [...e.who]))].join(', ');
+  // ฐานข้อมูลด้านล่าง: เขียนในกล่องเลยว่าบันทึกอะไรลงไป (มีชื่อแผนกแล้วใช้ชื่อแผนก ข้อมูลอยู่ใต้กล่องตามปกติ)
+  const savedIn = (o) => {
+    if (!o.startsWith('out:') || W.kindOf(nodeOf(o)) !== 'db' || whoOf(o)) return '';
+    const what = near.get(o).filter((e) => e.type === 'data').flatMap((e) => e.labels).join(', ');
+    return what && (/^(บันทึก|เก็บ)/.test(what) ? what : `บันทึก${what}`);
+  };
   // ป้ายของแต่ละกล่อง เส้นที่สวนทางกับพวกใส่ลูกศรบอก
-  const texts = (o) => near.get(o).filter((e) => e.labels.length).map((e) => `${top.includes(o) === (e.to === id) ? '' : top.includes(o) ? '↑ ' : '↓ '}${cut(e.labels.join(', '), 24)}`);
+  const texts = (o) => near.get(o).filter((e) => e.labels.length && !(e.type === 'data' && savedIn(o))).map((e) => `${top.includes(o) === (e.to === id) ? '' : top.includes(o) ? '↑ ' : '↓ '}${cut(e.labels.join(', '), 24)}`);
   // จำนวนคี่: ตัวที่เหลือวางกลาง แถวที่ไกลจากกล่องกลางที่สุด เส้นจะได้ไม่ผ่ากล่อง
   const rows = (ids, single) => {
     const list = [...ids];
@@ -246,9 +263,9 @@ export function soloMap(id) {
       }
       lines += lineSvg(d, e.type, 'solo');
     }
-  const nodes = [...near.keys()].map((o) => store.get('programs', o));
+  const nodes = [...near.keys()].map(nodeOf);
   return `<svg viewBox="0 0 ${width} ${height}" style="max-width:${width * 1.25}px">${marksSvg('solo')}
-    ${lines}${nodes.map((p) => boxSvg(p, pos.get(p.id))).join('')}${boxSvg(me, mid, 'center')}${labels}</svg>${legendOf([...nodes, me], edges)}`;
+    ${lines}${[...near.keys()].map((o) => boxSvg(nodeOf(o), pos.get(o), '', whoOf(o) || savedIn(o))).join('')}${boxSvg(me, mid, 'center')}${labels}</svg>${legendOf([...nodes, me], edges)}`;
 }
 
 // ความกว้างป้ายโดยประมาณ (สระบนล่างและวรรณยุกต์ไม่กินที่)

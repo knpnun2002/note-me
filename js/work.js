@@ -3,12 +3,15 @@
 // product: { code, name, group, look (จุดสังเกต), use (ใช้ทำอะไร / สเปก), gear (อุปกรณ์ที่ใช้ด้วย), mount (ตัวยึด), note, similar: [id ที่หน้าตาคล้ายกัน],
 //            feature (ฟีเจอร์), material (วัสดุ): แท็กคั่นด้วยจุลภาค (ดู tagsOf),
 //            setId (ชุดหน้าตาเหมือน), values: { [fieldId]: ค่าของหัวข้อในชุด },
+//            own: { [fieldId]: ค่าของหัวข้อที่เพิ่มเอง },
 //            imageId, imageFileId, stat: { right, wrong, last } }
+// productField: { name } หัวข้อที่เพิ่มเองจากตารางเทียบ ใช้ได้กับสินค้าทุกตัว
 // productSet: { name, common (ที่เหมือนกันทุกตัว), fields: [{ id, name }] (หัวข้อที่ต่างกัน), imageId, imageFileId }
 //   สินค้าหนึ่งตัวอยู่ได้ชุดเดียว ส่วน similar ใช้กับตัวที่คล้ายกันแต่อยู่คนละชุด
 //   note ของสินค้า และ issues / body ของโปรแกรม เขียนด้วยรูปแบบบล็อก (ดู blocks.js) ช่องอื่นเป็นข้อความธรรมดา
 // program: { name, kind (ดู KINDS), icon, does, where, steps, issues, body (จดเพิ่มอิสระ), mine, stub (สร้างจากการพิมพ์ชื่อ ยังไม่ได้กรอก),
-//            links: [{ to, label (ข้อมูลอะไร), part (ส่วนไหนของต้นทาง), how (มายังไง), when (บ่อยแค่ไหน) }] }
+//            about (คืออะไร), data (ข้อมูลและตาราง), calc (การคำนวณ), asks (ต้องไปถามคนใช้จริง): รูปแบบบล็อก เติมจากสรุปของ AI ได้ (ดู programsum.js)
+//            links: [{ to, label (ข้อมูลอะไร), part (ส่วนไหนของต้นทาง), how (มายังไง), when (บ่อยแค่ไหน), who (แผนกที่ส่งมา / รับไป), next (เอาไปทำอะไรต่อ) }] }
 //   เส้นเชื่อมเก็บไว้ที่ฝั่งต้นทางเสมอ "รับข้อมูลจาก" คือเส้นของตัวอื่นที่ชี้มาหาตัวนี้
 //   stepList: [{ text, to }] วิธีใช้ทีละข้อ ข้อที่พาไปอีกโปรแกรมมี to = id ปลายทาง text มีตัวหนาและสีได้ (ดู blocks.js)
 //   steps: ข้อความของวิธีใช้ (เขียนจาก stepList ให้เวอร์ชันเก่ายังอ่านได้) stepsAt: steps ตอนบันทึก stepList
@@ -82,10 +85,64 @@ export function ensureField(setId, name) {
   return id;
 }
 
-// ค่าของหัวข้อตามชื่อ ใช้ตอนเทียบสินค้าที่อยู่คนละชุดกัน
+// ---------- หัวข้อที่เพิ่มเอง ใช้ได้กับสินค้าทุกตัว ----------
+// เก็บหัวข้อละ record ในคอลเลกชัน settings: เครื่องที่ยังเป็นรุ่นเก่าไม่ทิ้งตอนซิงค์ และสองเครื่องเพิ่มพร้อมกันไม่ทับกัน
+
+const ownRecords = () => store.all('settings').filter((r) => r.kind === 'productField').sort((a, b) => a.createdAt - b.createdAt);
+const ownNamed = (name) => ownRecords().filter((f) => norm(f.name) === norm(name));
+
+// สองเครื่องเพิ่มชื่อเดียวกันไว้ นับเป็นหัวข้อเดียว
+export const ownFields = () => ownRecords().filter((f, i, all) => all.findIndex((x) => norm(x.name) === norm(f.name)) === i);
+export const ownValue = (p, name) => ownNamed(name).map((f) => p.own?.[f.id]).find(Boolean) || '';
+
+export function ensureOwnField(name, opts) {
+  return ownNamed(name)[0] || store.put('settings', { id: `pf_${uid()}`, kind: 'productField', name: String(name).trim(), createdAt: Date.now() }, opts);
+}
+
+// own ชุดใหม่ที่หัวข้อนี้มีค่า value (ว่าง = เอาออก)
+export function withOwn(own, name, value) {
+  const named = ownNamed(name);
+  const next = { ...own };
+  for (const f of named) delete next[f.id];
+  if (named.length && value) next[named[0].id] = value;
+  return next;
+}
+
+export function renameOwnField(name, to, opts) {
+  const named = ownNamed(name);
+  store.batch(() => named.forEach((f) => store.patch('settings', f.id, { name: String(to).trim() })), opts);
+}
+
+export function deleteOwnField(name, opts) {
+  const named = ownNamed(name);
+  store.batch(() => {
+    for (const p of store.all('products')) if (named.some((f) => f.id in (p.own || {}))) store.patch('products', p.id, { own: withOwn(p.own, name, '') });
+    for (const f of named) store.remove('settings', f.id);
+  }, opts);
+}
+
+// ค่าของหัวข้อตามชื่อ ใช้ตอนเทียบสินค้าที่อยู่คนละชุดกัน ชุดไม่มีหัวข้อนี้หรือยังว่าง ใช้ค่าของหัวข้อที่เพิ่มเอง
+const setField = (p, name) => setOf(p)?.fields?.find((x) => norm(x.name) === norm(name));
 export function fieldValue(p, name) {
-  const f = setOf(p)?.fields?.find((x) => norm(x.name) === norm(name));
-  return (f && p.values?.[f.id]) || '';
+  const f = setField(p, name);
+  return (f && p.values?.[f.id]) || ownValue(p, name);
+}
+
+// เขียนค่าตามชื่อหัวข้อ: ชุดของสินค้ามีหัวข้อนี้ก็เก็บที่ชุด ไม่มีก็เก็บเป็นหัวข้อที่เพิ่มเอง
+export function setFieldValue(id, name, value, opts) {
+  store.batch(() => {
+    const p = store.get('products', id);
+    if (!p) return;
+    const f = setField(p, name);
+    if (f) {
+      const values = { ...p.values, [f.id]: value };
+      if (!value) delete values[f.id];
+      store.patch('products', id, { values, own: withOwn(p.own, name, '') });
+    } else {
+      if (value) ensureOwnField(name);
+      store.patch('products', id, { own: withOwn(p.own, name, value) });
+    }
+  }, opts);
 }
 
 // ตัวที่อยู่ชุดเดียวกันแล้วไม่ต้องติ๊ก "คล้ายกัน" ซ้ำ
@@ -235,13 +292,15 @@ export const COLUMNS = [
   ['material', 'วัสดุ', /^(วัสดุ.*|materials?)$/i],
 ];
 
-// คืน { items, header, extras } แถวแรกเป็นหัวตารางไหม ดูจากชื่อคอลัมน์ ไม่งั้นใช้ลำดับ รหัส ชื่อ กลุ่ม จุดสังเกต ใช้ทำอะไร โน้ต ชุด
+// คืน { items, header, extras, own } แถวแรกเป็นหัวตารางไหม ดูจากชื่อคอลัมน์ ไม่งั้นใช้ลำดับ รหัส ชื่อ กลุ่ม จุดสังเกต ใช้ทำอะไร โน้ต ชุด
 // คอลัมน์ที่มีหัวแต่แอปไม่รู้จัก (เช่น วัตต์ ขนาด) อยู่ใน item.extra และจะกลายเป็นหัวข้อเทียบของชุด
+// ชื่อตรงกับหัวข้อที่เพิ่มเอง (รายชื่ออยู่ใน own) อยู่ใน item.extra เหมือนกัน แต่เข้าหัวข้อนั้น
 export function readProducts(text) {
   const rows = parseTable(text);
-  if (!rows.length) return { items: [], header: false, extras: [] };
-  const heads = rows[0].map((c) => COLUMNS.find(([, , re]) => re.test(c))?.[0] || null);
-  const header = heads.filter(Boolean).length >= Math.min(2, rows[0].length);
+  if (!rows.length) return { items: [], header: false, extras: [], own: [] };
+  const isOwn = (c) => !!c && ownNamed(c).length > 0;
+  const heads = rows[0].map((c) => (isOwn(c) ? null : COLUMNS.find(([, , re]) => re.test(c))?.[0] || null));
+  const header = heads.filter((k, i) => k || isOwn(rows[0][i])).length >= Math.min(2, rows[0].length);
   // หัวคอลัมน์ซ้ำชนิดกัน ใช้อันแรก
   const keys = header ? heads.map((k, i) => (heads.indexOf(k) === i ? k : null)) : COLUMNS.map((c) => c[0]);
   const extraCols = header ? rows[0].map((c, i) => (!heads[i] && c ? c : null)) : [];
@@ -256,7 +315,7 @@ export function readProducts(text) {
     if (!item.name && !item.code) continue;
     items.push({ code: '', ...item, name: item.name || item.code, ...(Object.keys(extra).length ? { extra } : {}) });
   }
-  return { items, header, extras: extraCols.filter(Boolean) };
+  return { items, header, extras: extraCols.filter((c) => c && !isOwn(c)), own: extraCols.filter(isOwn) };
 }
 
 const codeKey = (c) => String(c || '').trim().toLowerCase();
@@ -273,7 +332,9 @@ export function importProducts(items) {
     const byName = new Map(all.filter((p) => !p.code).map((p) => [codeKey(p.name), p.id]));
     for (const raw of items) {
       const { set: setName, extra = {}, ...it } = raw;
-      let extras = Object.entries(extra).filter(([, v]) => v);
+      const cols = Object.entries(extra).filter(([, v]) => v);
+      const mine = cols.filter(([k]) => ownNamed(k).length);
+      let extras = cols.filter((c) => !mine.includes(c));
       if (setName) {
         if (!findSet(setName)) newSets++;
         const s = ensureSet(setName);
@@ -284,7 +345,7 @@ export function importProducts(items) {
       if (extras.length) it.note = [it.note, ...extras.map(([k, v]) => `${k}: ${v}`)].filter(Boolean).join('\n');
       const map = it.code ? byCode : byName;
       const key = codeKey(it.code || it.name);
-      const id = map.get(key);
+      let id = map.get(key);
       if (id) {
         const cur = store.get('products', id);
         const fields = Object.fromEntries(Object.entries(it).filter(([k, v]) => v && k !== 'values'));
@@ -292,9 +353,11 @@ export function importProducts(items) {
         store.patch('products', id, fields);
         updated++;
       } else {
-        map.set(key, store.put('products', { group: '', look: '', use: '', gear: '', mount: '', feature: '', material: '', note: '', similar: [], setId: '', values: {}, ...it, createdAt: Date.now() }).id);
+        id = store.put('products', { group: '', look: '', use: '', gear: '', mount: '', feature: '', material: '', note: '', similar: [], setId: '', values: {}, ...it, createdAt: Date.now() }).id;
+        map.set(key, id);
         added++;
       }
+      for (const [k, v] of mine) setFieldValue(id, k, v);
     }
     for (const s of sets()) tidySimilar(s.id);
   });
@@ -358,7 +421,7 @@ function question(p, all) {
   return null;
 }
 
-// โจทย์ในชุดเดียวกัน: แยกรุ่นจากหัวข้อที่ต่างกัน ตัวลวงมาจากชุดเดียวกันทั้งหมด
+// โจทย์ในชุดเดียวกัน: แยกรุ่นจากหัวข้อที่ต่างกัน (ของชุด และที่เพิ่มเอง) ตัวลวงมาจากชุดเดียวกันทั้งหมด
 function setQuestion(p, all) {
   const s = setOf(p);
   if (!s) return null;
@@ -368,10 +431,12 @@ function setQuestion(p, all) {
   const count = new Map();
   for (const o of [p, ...others]) count.set(norm(o.name), (count.get(norm(o.name)) || 0) + 1);
   const label = (o) => (count.get(norm(o.name)) > 1 && o.code ? `${o.name} (${o.code})` : o.name);
-  for (const f of shuffle(s.fields || [])) {
-    const v = String(p.values?.[f.id] || '').trim();
+  const heads = new Map([...(s.fields || []), ...ownFields()].map((f) => [norm(f.name), f]));
+  for (const f of shuffle([...heads.values()])) {
+    const val = (o) => String(fieldValue(o, f.name)).trim();
+    const v = val(p);
     // ตัวอื่นในชุดมีค่าเดียวกัน แยกด้วยหัวข้อนี้ไม่ได้
-    if (!v || others.some((o) => norm(o.values?.[f.id]) === norm(v))) continue;
+    if (!v || others.some((o) => norm(val(o)) === norm(v))) continue;
     if (Math.random() < 0.5) {
       // ตัวไหนมีค่านี้ (ชื่อตัวลวงต้องไม่ซ้ำกับคำตอบ ไม่งั้นแยกไม่ออก)
       const wrong = shuffle(others.filter((o) => label(o) !== label(p))).slice(0, 3);
@@ -381,7 +446,7 @@ function setQuestion(p, all) {
     const seen = new Set([norm(v)]);
     const wrong = [];
     for (const o of shuffle(others)) {
-      const ov = String(o.values?.[f.id] || '').trim();
+      const ov = val(o);
       if (!ov || seen.has(norm(ov))) continue;
       seen.add(norm(ov));
       wrong.push({ id: o.id, text: ov });
@@ -523,7 +588,7 @@ export function deleteProgram(id, opts) {
   }, opts);
 }
 
-const DETAIL = ['label', 'part', 'how', 'when'];
+const DETAIL = ['label', 'part', 'how', 'when', 'who', 'next'];
 const detail = (r) => Object.fromEntries(DETAIL.map((k) => [k, String(r[k] || '').trim()]).filter(([, v]) => v));
 
 // การ์ดเปล่าที่สร้างจากการพิมพ์ชื่อตอนเชื่อมต่อ รอกรอกทีหลัง
@@ -533,7 +598,7 @@ export function addStub(name, kind, opts) {
 }
 
 // บันทึกการ์ดพร้อมเส้นเชื่อมทั้งสองฝั่ง ส่วนไหนเป็น null = ไม่แตะ (ของที่อีกเครื่องเพิ่งเพิ่มจะได้ไม่หาย)
-// ins / outs: [{ id, label, part, how, when }]  steps: [{ text, id }] (id = ข้อนี้พาไปที่ไหน)  users: [{ id (แผนก), roles, use }]
+// ins / outs: [{ id, label, part, how, when, who, next }]  steps: [{ text, id }] (id = ข้อนี้พาไปที่ไหน)  users: [{ id (แผนก), roles, use }]
 export function saveProgram(rec, { ins = null, outs = null, steps = null, users = null } = {}, opts) {
   const id = rec.id || uid();
   const there = (x) => !!x && x !== id && !!store.get('programs', x);

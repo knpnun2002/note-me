@@ -11,6 +11,7 @@ import { openDocPage, touchOnly } from './docpage.js';
 import { copyText } from './notepage.js';
 import { pickCard } from './pickers.js';
 import { soloMap, centerMaps } from './workprograms.js';
+import { openProgramPaste } from './programpaste.js';
 
 // ชื่อหัวข้อและคำใบ้ เปลี่ยนตามชนิดของการ์ด
 const LABELS = {
@@ -22,20 +23,35 @@ const LABELS = {
   paper: { does: 'เป็นเอกสารอะไร', where: ['เก็บไว้ที่ไหน', 'เช่น แฟ้มสีแดงโต๊ะบัญชี'], steps: ['กรอกยังไง', 'ช่องไหนก่อน'] },
 };
 
+// เรียงตามลำดับที่อ่านแล้วเข้าใจ (แผนผังอยู่บนสุดก่อนหัวข้อพวกนี้)
 const SECTIONS = {
+  about: ['💡', () => 'คืออะไร'],
+  users: ['👥', () => 'ใครใช้ ใช้ทำอะไร'],
   where: ['📍', (k) => LABELS[k].where[0]],
   steps: ['📋', (k) => LABELS[k].steps[0]],
-  issues: ['⚠️', () => 'ปัญหาที่เคยเจอและวิธีแก้'],
+  calc: ['🧮', () => 'การคำนวณ'],
+  data: ['🗄️', () => 'ข้อมูลและตาราง'],
   ins: ['📥', () => 'รับข้อมูลจาก'],
   outs: ['📤', () => 'ส่งข้อมูลไปที่'],
-  users: ['👥', () => 'ใครใช้'],
+  asks: ['❓', () => 'ต้องไปถามคนใช้จริง'],
+  issues: ['⚠️', () => 'ปัญหาที่เคยเจอและวิธีแก้'],
 };
+// หัวข้อที่เป็นช่องเขียนอิสระ และคำใบ้ตอนยังว่าง
+const WRITE = {
+  about: 'แก้ปัญหาอะไร ถ้าไม่มีจะลำบากตรงไหน',
+  calc: 'คิดอะไร สูตรยังไง ยกตัวอย่างตัวเลขด้วยจะจำง่าย',
+  data: 'ใช้ตารางไหน แต่ละตารางเก็บอะไร',
+  asks: 'เช่น แผนกไหนเป็นคนกดยืนยัน',
+  issues: 'เช่น เปิดไม่ขึ้นตอนเช้า ให้ปิดแล้วเปิดใหม่',
+};
+// การ์ดคน / แผนก ไม่มีหัวข้อพวกนี้
+const NOT_PERSON = ['users', 'calc', 'data'];
 
-const clean = ({ id, label = '', part = '', how = '', when = '' }) => ({ id, label: label.trim(), part: part.trim(), how, when: when.trim() });
+const clean = ({ id, label = '', part = '', how = '', when = '', who = '', next = '' }) => ({ id, label: label.trim(), part: part.trim(), how, when: when.trim(), who: who.trim(), next: next.trim() });
 
 // id ว่าง = การ์ดใหม่ (ยังไม่สร้างในคลังจนกว่าจะพิมพ์อะไรลงไป)
 export function openProgram(id = '') {
-  let rec = id ? store.get('programs', id) : { name: '', kind: 'program', icon: W.KINDS.program.icon, does: '', where: '', steps: '', issues: '', body: '', mine: false, links: [], users: [] };
+  let rec = id ? store.get('programs', id) : { name: '', kind: 'program', icon: W.KINDS.program.icon, does: '', where: '', about: '', data: '', calc: '', asks: '', steps: '', issues: '', body: '', mine: false, links: [], users: [] };
   if (!rec) return;
   const fresh = !id;
   const quiet = { silent: true };
@@ -50,6 +66,7 @@ export function openProgram(id = '') {
   let seen = '';
 
   const head = (k) => `<h3 class="ps-head"><span>${SECTIONS[k][0]}</span><span data-label="${k}"></span></h3>`;
+  const docSection = (k, cls = '') => `<section class="ps" data-sec="${k}" hidden>${head(k)}<div class="doc ${cls}" data-write="${k}" aria-label="${SECTIONS[k][1]('program')}"></div></section>`;
   const relSection = (k, add) => `<section class="ps" data-sec="${k}" hidden>${head(k)}<div data-rel="${k}"></div><button class="ps-add" data-a="add-${k}">${icon('plus', 16)} ${add}</button></section>`;
 
   openDocPage({
@@ -58,17 +75,20 @@ export function openProgram(id = '') {
     titleHint: 'ชื่อโปรแกรม ไฟล์ หรือแผนก',
     titleMax: 60,
     above: '<div data-icon></div>',
+    cls: 'prog',
     inner: `
       <div data-twin></div>
       <textarea class="np-line" data-f="does" rows="1" aria-label="ใช้ทำอะไร" enterkeyhint="next"></textarea>
       <div class="np-meta" data-meta></div>
+      <div data-flow></div>
+      ${docSection('about')}${relSection('users', 'เพิ่มแผนก')}
       <section class="ps" data-sec="where" hidden>${head('where')}<textarea class="np-line" data-f="where" rows="1" aria-label="อยู่ที่ไหน" enterkeyhint="next"></textarea></section>
       <section class="ps" data-sec="steps">${head('steps')}<div class="doc steps" data-steps aria-label="วิธีใช้ทีละขั้น"></div></section>
-      <section class="ps" data-sec="issues" hidden>${head('issues')}<div class="doc" data-issues aria-label="ปัญหาที่เคยเจอและวิธีแก้"></div></section>
-      ${relSection('ins', 'เพิ่มที่มาข้อมูล')}${relSection('outs', 'เพิ่มปลายทาง')}${relSection('users', 'เพิ่มแผนก')}
+      ${docSection('calc', 'bands calc')}${docSection('data', 'bands')}
+      ${relSection('ins', 'เพิ่มที่มาข้อมูล')}${relSection('outs', 'เพิ่มปลายทาง')}
+      ${docSection('asks')}${docSection('issues')}
       <div class="ps-more" data-more></div>
       <section class="ps ps-note" data-sec="note"><div class="doc" data-doc aria-label="จดเพิ่มเติม"></div></section>
-      <div data-flow></div>
       <div data-refs></div>
       <div data-starter></div>
       <datalist id="role-names">${W.allRoles().map((r) => `<option value="${esc(r)}">`).join('')}</datalist>`,
@@ -83,19 +103,24 @@ export function openProgram(id = '') {
       };
       const go = (to) => kit.leave(() => openProgram(to));
 
-      // ช่องเขียนสามช่อง: วิธีใช้ (นับข้อเอง) · ปัญหาที่เจอ · จดเพิ่มอิสระ
+      // ช่องเขียน: วิธีใช้ (นับข้อเอง) · หัวข้อใน WRITE · จดเพิ่มอิสระ
       const note = kit.editor($('[data-doc]'), {
         primary: true,
         qa: false,
         hint: () => 'จดอะไรเพิ่มก็ได้ ใส่หัวข้อ สี อิโมจิได้',
-        onTop: () => (sec('issues').hidden ? steps : issues).focus('end'),
+        onTop: () => beside('note', -1),
       });
-      const issues = kit.editor($('[data-issues]'), {
-        qa: false,
-        hint: () => 'เช่น เปิดไม่ขึ้นตอนเช้า ให้ปิดแล้วเปิดใหม่',
-        onTop: () => steps.focus('end'),
-        onBottom: () => note.focus('start'),
-      });
+      const docs = Object.fromEntries(
+        Object.keys(WRITE).map((k) => [
+          k,
+          kit.editor($(`[data-write="${k}"]`), {
+            qa: false,
+            hint: () => WRITE[k],
+            onTop: () => beside(k, -1),
+            onBottom: () => beside(k, 1),
+          }),
+        ])
+      );
       const steps = kit.editor($('[data-steps]'), {
         steps: true,
         hint: (k) => (k ? 'ขั้นต่อไป' : LABELS[kind].steps[1]),
@@ -103,10 +128,19 @@ export function openProgram(id = '') {
           const p = store.get('programs', to);
           return p ? `${W.nodeIcon(p)} ${p.name}` : '';
         },
-        onTop: () => caretEnd(sec('where').hidden ? does : where),
-        onBottom: () => (sec('issues').hidden ? note : issues).focus('start'),
+        onTop: () => beside('steps', -1),
+        onBottom: () => beside('steps', 1),
         onGo: go,
       });
+      // ช่องเขียนถัดไป (1) หรือก่อนหน้า (-1) ที่แสดงอยู่ ตามลำดับบนหน้า
+      const order = ['does', 'about', 'where', 'steps', 'calc', 'data', 'asks', 'issues', 'note'];
+      function beside(k, step) {
+        const open = order.filter((x) => x === 'does' || x === k || !sec(x).hidden);
+        const to = open[open.indexOf(k) + step];
+        if (!to) return;
+        if (to === 'does' || to === 'where') return caretEnd(to === 'does' ? does : where);
+        ({ note, steps, ...docs })[to].focus(step > 0 ? 'start' : 'end');
+      }
 
       const collect = () => ({
         name: title.value.trim(),
@@ -115,7 +149,7 @@ export function openProgram(id = '') {
         kind,
         icon: emoji,
         mine,
-        issues: issues.get().body,
+        ...Object.fromEntries(Object.keys(WRITE).map((k) => [k, docs[k].get().body])),
         body: note.get().body,
         steps: steps.blocks().map((b) => ({ text: b.x.trim(), id: b.to || '' })).filter((s) => s.text || s.id),
         ins: ins.map(clean),
@@ -123,17 +157,18 @@ export function openProgram(id = '') {
         // ตำแหน่งที่พิมพ์ค้างอยู่ในช่องก็นับด้วย ปิดหน้าไปเลยจะได้ไม่หาย
         users: users.map((u, k) => ({ id: u.id, use: u.use.trim(), roles: addRoles(u.roles, $(`[data-u="${k}"] [data-role-input]`)?.value) })),
       });
-      const isBlank = (v) => !v.name && !v.does && !v.where && !v.issues && !v.body && !v.steps.length && !v.ins.length && !v.outs.length && !v.users.length;
+      const isBlank = (v) => !v.name && !v.does && !v.where && !Object.keys(WRITE).some((k) => v[k]) && !v.body && !v.steps.length && !v.ins.length && !v.outs.length && !v.users.length;
 
       // ---------- วาด ----------
 
-      const has = { where: () => !!where.value.trim(), steps: () => true, issues: () => !issues.isEmpty(), ins: () => !!ins.length, outs: () => !!outs.length, users: () => !!users.length };
+      const has = { where: () => !!where.value.trim(), steps: () => true, ...Object.fromEntries(Object.keys(WRITE).map((k) => [k, () => !docs[k].isEmpty()])), ins: () => !!ins.length, outs: () => !!outs.length, users: () => !!users.length };
 
       function drawHead() {
         $('[data-icon]').innerHTML = `<button class="np-icon" data-a="icon" aria-label="เปลี่ยนไอคอน">${esc(emoji)}</button>`;
         $('[data-meta]').innerHTML = `
           <button class="np-subject" data-a="kind" style="--c:var(--accent)" aria-label="เปลี่ยนชนิด">${W.KINDS[kind].icon} ${W.KINDS[kind].name}${icon('down', 14)}</button>
           <button class="np-subject toggle ${mine ? 'on' : ''}" data-a="mine" aria-pressed="${mine}">${mine ? icon('check', 14) : ''}ฉันทำ / ดูแลเอง</button>
+          ${kind === 'person' ? '' : `<button class="np-subject add" data-a="paste">${icon('paste', 14)} วางสรุปจาก AI</button>`}
           ${rec.stub ? `<div class="notice soft">${icon('edit')}<span>การ์ดนี้ยังว่างอยู่ สร้างไว้ตอนเชื่อมต่อ แตะแล้วเขียนได้เลย</span></div>` : ''}`;
         does.placeholder = LABELS[kind].does;
         where.placeholder = LABELS[kind].where[1];
@@ -143,8 +178,7 @@ export function openProgram(id = '') {
       function drawSections() {
         const rest = [];
         for (const k of Object.keys(SECTIONS)) {
-          // การ์ดคน / แผนกไม่มี "ใครใช้"
-          const off = k === 'users' && kind === 'person' && !users.length;
+          const off = kind === 'person' && NOT_PERSON.includes(k) && !has[k]();
           const show = !off && (opened.has(k) || has[k]());
           sec(k).hidden = !show;
           if (!show && !off) rest.push(k);
@@ -159,12 +193,13 @@ export function openProgram(id = '') {
         $(`[data-rel="${k}"]`).innerHTML = list
           .map((l, n) => {
             const more = [l.part, l.how, l.when].filter(Boolean).join(' · ');
+            const then = [l.who, l.next].filter(Boolean).join(' · ');
             const p = store.get('programs', l.id);
             if (!p) return '';
             return `<div class="rel" data-l="${n}">${nodeBtn(p)}
               <button class="icon-btn sm" data-a="unlink" aria-label="เอาออก">${icon('x', 16)}</button>
               <input data-l-label value="${esc(l.label)}" placeholder="ข้อมูลอะไร เช่น ยอดขายรายวัน" maxlength="60" aria-label="ข้อมูลอะไร">
-              <button class="rel-more" data-a="detail">${more ? esc(more) : '+ ส่วนไหน มายังไง บ่อยแค่ไหน'}</button></div>`;
+              <button class="rel-more" data-a="detail">${then ? `<span class="rel-who">${l.who ? '👤' : '➡️'} ${esc(then)}</span>` : ''}${more || then ? `<span>${esc(more)}</span>` : `+ แผนกไหน${k === 'ins' ? 'ส่งมา' : 'รับไปทำต่อ'} มายังไง บ่อยแค่ไหน`}</button></div>`;
           })
           .join('');
       }
@@ -190,8 +225,15 @@ export function openProgram(id = '') {
         const map = soloMap(rec.id);
         if (map === flow) return;
         flow = map;
-        $('[data-flow]').innerHTML = map && `<section class="ps ps-ref"><h3 class="ps-head"><span>🗺️</span><span>แผนผังเฉพาะตัวนี้</span></h3><div class="card map-card">${map}</div></section>`;
-        centerMaps($('[data-flow]'));
+        // แผนผังอยู่เหนือช่องที่กำลังพิมพ์ สูงขึ้นหรือเตี้ยลงแล้วข้อความต้องไม่เลื่อนหนี
+        const box = $('[data-flow]');
+        const scroll = $('[data-scroll]');
+        const above = box.getBoundingClientRect().bottom < scroll.getBoundingClientRect().top + 1;
+        const before = box.offsetHeight;
+        const top = scroll.scrollTop;
+        box.innerHTML = map && `<section class="ps"><h3 class="ps-head"><span>🗺️</span><span>เส้นทางข้อมูล</span></h3><div class="map-card">${map}</div></section>`;
+        centerMaps(box);
+        if (above && before) scroll.scrollTop = top + box.offsetHeight - before;
       }
       function drawRefs() {
         const row = (p, sub) => `<button class="row" data-a="visit" data-id="${p.id}"><span class="emoji-tile">${esc(W.nodeIcon(p))}</span><span class="row-text"><span class="row-title">${esc(p.name)}</span>${sub ? `<span class="row-sub">${esc(sub)}</span>` : ''}</span>${icon('right', 18)}</button>`;
@@ -238,11 +280,11 @@ export function openProgram(id = '') {
           const down = e.key === 'Enter' || (e.key === 'ArrowDown' && el.selectionStart === el.value.length);
           if (down) {
             e.preventDefault();
-            if (el === does && !sec('where').hidden) caretEnd(where);
-            else steps.focus('start');
+            beside(el === does ? 'does' : 'where', 1);
           } else if (e.key === 'ArrowUp' && !el.selectionStart && !el.selectionEnd) {
             e.preventDefault();
-            caretEnd(el === does ? title : does);
+            if (el === does) caretEnd(title);
+            else beside('where', -1);
           }
         });
       page.addEventListener('keydown', (e) => {
@@ -318,7 +360,7 @@ export function openProgram(id = '') {
           skip: [rec.id],
           onPick(to) {
             const list = k === 'ins' ? ins : outs;
-            list.push({ id: to, label: '', part: '', how: '', when: '' });
+            list.push({ id: to, label: '', part: '', how: '', when: '', who: '', next: '' });
             drawLinks(k);
             save();
             $(`[data-rel="${k}"] [data-l="${list.length - 1}"] [data-l-label]`).focus();
@@ -343,14 +385,17 @@ export function openProgram(id = '') {
           title: `${W.nodeIcon(p)} ${p.name}`,
           guard: false,
           body: `<div class="form">
-            <label class="field"><span>${k === 'ins' ? 'มาจากส่วนไหนของต้นทาง' : 'ออกจากส่วนไหนของการ์ดนี้'}</span><input data-part value="${esc(l.part)}" maxlength="80" placeholder="${k === 'ins' ? 'เช่น ชีต Stock คอลัมน์ C' : 'เช่น เมนูรายงาน › ยอดขาย'}"></label>
+            <label class="field"><span>${k === 'ins' ? 'แผนกไหนส่งมา' : 'แผนกไหนรับไปทำต่อ'}</span><input data-text="who" list="dept-names" value="${esc(l.who)}" maxlength="60" placeholder="เช่น จัดซื้อ"></label>
+            ${k === 'outs' ? `<label class="field"><span>เอาไปทำอะไรต่อ</span><input data-text="next" value="${esc(l.next)}" maxlength="120" placeholder="เช่น เปิดใบสั่งซื้อ"></label>` : ''}
+            <label class="field"><span>${k === 'ins' ? 'มาจากส่วนไหนของต้นทาง' : 'ออกจากส่วนไหนของการ์ดนี้'}</span><input data-text="part" value="${esc(l.part)}" maxlength="80" placeholder="${k === 'ins' ? 'เช่น ชีต Stock คอลัมน์ C' : 'เช่น เมนูรายงาน › ยอดขาย'}"></label>
             <div class="field"><span>มายังไง</span>${pills('how', with1(W.HOW, l.how), l.how)}</div>
             <div class="field"><span>บ่อยแค่ไหน</span>${pills('when', with1(W.WHEN, l.when), l.when)}<input data-when value="${W.WHEN.includes(l.when) ? '' : esc(l.when)}" maxlength="30" placeholder="หรือพิมพ์เอง" aria-label="บ่อยแค่ไหน พิมพ์เอง"></div>
+            <datalist id="dept-names">${W.programs().filter((o) => W.kindOf(o) === 'person').map((o) => `<option value="${esc(o.name)}">`).join('')}</datalist>
             <div class="sheet-actions"><button type="button" class="btn btn-primary grow" data-close>เสร็จ</button></div></div>`,
           onMount(sheet) {
             sheet.addEventListener('input', (e) => {
               const el = e.target;
-              if (el.matches('[data-part]')) l.part = el.value;
+              if (el.dataset.text) l[el.dataset.text] = el.value;
               else if (el.matches('[data-when]')) {
                 l.when = el.value;
                 sheet.querySelectorAll('[data-pill=when]').forEach((x) => (x.checked = x.value === el.value));
@@ -367,6 +412,13 @@ export function openProgram(id = '') {
             save();
           },
         });
+      }
+
+      // ยังไม่มีการ์ด: ปิดหน้าว่างนี้แล้วเปิดการ์ดที่ได้จากสรุปแทน
+      function paste() {
+        save();
+        if (rec.id) openProgramPaste({ id: rec.id, onSaved: (to) => to !== rec.id && go(to) });
+        else kit.back(() => openProgramPaste({ onSaved: openProgram }));
       }
 
       function moreMenu() {
@@ -408,7 +460,7 @@ export function openProgram(id = '') {
           // ถูกลบจากอีกเครื่องระหว่างที่พิมพ์อยู่: ของที่พิมพ์ต้องไม่หาย เขียนกลับไปใหม่
           const cur = (rec.id && store.get('programs', rec.id)) || rec;
           const next = { ...cur, createdAt: cur.createdAt || Date.now() };
-          for (const k of ['does', 'where', 'kind', 'icon', 'mine', 'issues', 'body']) next[k] = v[k];
+          for (const k of ['does', 'where', 'kind', 'icon', 'mine', ...Object.keys(WRITE), 'body']) next[k] = v[k];
           next.name = v.name || W.NO_NAME;
           delete next.stub;
           // ส่วนที่ไม่ได้แก้ไม่ต้องเขียนทับ
@@ -432,12 +484,12 @@ export function openProgram(id = '') {
           title.value = W.typedName(rec);
           does.value = rec.does || '';
           where.value = rec.where || '';
-          const link = (l) => ({ id: l.node.id, label: l.label || '', part: l.part || '', how: l.how || '', when: l.when || '' });
+          const link = (l) => ({ id: l.node.id, label: l.label || '', part: l.part || '', how: l.how || '', when: l.when || '', who: l.who || '', next: l.next || '' });
           ins = rec.id ? W.incoming(rec.id).map(link) : [];
           outs = W.outgoing(rec).map(link);
           users = W.usersOf(rec).map((u) => ({ id: u.dept, roles: [...u.roles], use: u.use }));
           steps.set(W.stepsOf(rec).map((s) => ({ t: 'ol', x: s.text, to: s.to })), opts);
-          issues.set({ body: rec.issues }, opts);
+          for (const k of Object.keys(WRITE)) docs[k].set({ body: rec[k] }, opts);
           note.set({ body: rec.body }, opts);
           drawHead();
           drawLinks('ins');
@@ -463,6 +515,7 @@ export function openProgram(id = '') {
         },
         click(a, el) {
           if (a === 'more') moreMenu();
+          else if (a === 'paste') paste();
           else if (a === 'visit') go(el.dataset.id);
           else if (a === 'kind') pickKind();
           else if (a === 'icon')
@@ -485,13 +538,13 @@ export function openProgram(id = '') {
             opened.add(k);
             drawSections();
             if (k === 'where') where.focus();
-            else issues.focus('start');
+            else docs[k].focus('start');
           } else if (a.startsWith('add-')) addTo(a.slice(4));
           else if (a === 'detail') linkDetail(el.closest('[data-rel]').dataset.rel, linkOf(el));
           else if (a === 'unlink') {
             const k = el.closest('[data-rel]').dataset.rel;
             const list = k === 'ins' ? ins : outs;
-            takeOff(list, linkOf(el), (l) => l.label || l.part || l.how || l.when, () => drawLinks(k));
+            takeOff(list, linkOf(el), (l) => l.label || l.part || l.how || l.when || l.who || l.next, () => drawLinks(k));
           } else if (a === 'unuser') takeOff(users, users[el.closest('[data-u]').dataset.u], (u) => u.roles.length || u.use, drawUsers);
           else if (a === 'unrole') {
             const u = users[el.closest('[data-u]').dataset.u];
@@ -516,16 +569,20 @@ function addRoles(roles, text = '') {
 function asText(p) {
   const kind = W.kindOf(p);
   const block = (k, text) => text && `${SECTIONS[k][0]} ${SECTIONS[k][1](kind)}\n${text}`;
-  const link = (l) => `• ${[l.node.name, l.label, l.part, l.how, l.when].filter(Boolean).join(' · ')}`;
+  const link = (l) => `• ${[l.node.name, l.label, l.who, l.next, l.part, l.how, l.when].filter(Boolean).join(' · ')}`;
   const doc = (body) => B.toPlainText(B.parseBody(body));
   return [
     [`${W.nodeIcon(p)} ${p.name}`, p.does].filter(Boolean).join('\n'),
+    block('about', doc(p.about)),
+    block('users', W.usersOf(p).map((u) => `• ${[u.node.name, u.roles.join(', '), u.use].filter(Boolean).join(' · ')}`).join('\n')),
     block('where', p.where),
     block('steps', W.stepsText(W.stepsOf(p))),
-    block('issues', doc(p.issues)),
+    block('calc', doc(p.calc)),
+    block('data', doc(p.data)),
     block('ins', W.incoming(p.id).map(link).join('\n')),
     block('outs', W.outgoing(p).map(link).join('\n')),
-    block('users', W.usersOf(p).map((u) => `• ${[u.node.name, u.roles.join(', '), u.use].filter(Boolean).join(' · ')}`).join('\n')),
+    block('asks', doc(p.asks)),
+    block('issues', doc(p.issues)),
     doc(p.body),
   ]
     .filter(Boolean)

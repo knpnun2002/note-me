@@ -11,8 +11,10 @@ import { habitRow, habitAction, editHabit } from './habits.js';
 import { plain } from '../blocks.js';
 import { resize } from '../slips.js';
 import { photo, setPhoto, fillPhotos, storePhoto } from './photos.js';
+import { pickWord } from './pickers.js';
 import { openProduct } from './productpage.js';
 import { openProgram } from './programpage.js';
+import { openProgramPaste, copyProgramPrompt } from './programpaste.js';
 import { programsTab, programsAct, centerMaps, factRows, privacyHint } from './workprograms.js';
 
 let tab = 'today';
@@ -126,6 +128,10 @@ export function render(root) {
         return openSet(id);
       case 'program':
         return openProgram(id);
+      case 'paste-sum':
+        return openProgramPaste({ onSaved: openProgram });
+      case 'copy-prompt':
+        return copyProgramPrompt();
     }
   };
 }
@@ -172,7 +178,7 @@ const sub = (p) => [p.code, p.look].filter(Boolean).join(' · ') || p.group || '
 
 const haystack = (p) => {
   const s = W.setOf(p);
-  return [p.code, p.name, p.group, p.look, p.use, p.gear, p.mount, p.feature, p.material, plain(p.note), s?.name, ...Object.values(p.values || {})].join(' ').toLowerCase();
+  return [p.code, p.name, p.group, p.look, p.use, p.gear, p.mount, p.feature, p.material, plain(p.note), s?.name, ...Object.values(p.values || {}), ...W.ownFields().map((f) => W.ownValue(p, f.name))].join(' ').toLowerCase();
 };
 
 // เลขลำดับหน้าแถว (ใส่เฉพาะรายการหลัก ตอนค้นหาไม่ใส่ เลขจะได้ไม่สลับ)
@@ -256,28 +262,34 @@ export function openSet(id) {
   const s = store.get('productSets', id);
   if (!s) return;
   const list = W.members(id);
+  let end;
   openSheet({
     title: `🗂️ ${s.name}`,
     body: `<div class="form">
       ${s.imageId ? photo(s, 'photo-full', 'productSets', '🗂️') : ''}
       ${factRows([['ที่เหมือนกันทุกตัว', s.common]])}
-      ${list.length ? compareTable(list.map((p) => p.id), { open: true }) : '<p class="hint">ยังไม่มีสินค้าในชุดนี้ กดแก้ไขชุดเพื่อเลือกสินค้า</p>'}
-      ${list.length && !s.fields?.length ? '<p class="hint">ตั้งหัวข้อที่ต่างกัน เช่น ขนาด วัตต์ สีฝา ได้ที่ แก้ไขชุด แล้วตารางจะเทียบให้ทีละหัวข้อ</p>' : ''}
+      ${list.length ? '<div data-compare></div>' : '<p class="hint">ยังไม่มีสินค้าในชุดนี้ กดแก้ไขชุดเพื่อเลือกสินค้า</p>'}
+      ${list.length && !s.fields?.length && !W.ownFields().length ? '<p class="hint">อยากเทียบเรื่องอื่นด้วย เช่น ขนาด วัตต์ สีฝา กด เพิ่มหัวข้อ ใต้ตารางได้เลย</p>' : ''}
       <div class="sheet-actions">
         <button class="btn" data-a="add">${icon('plus', 18)} สินค้าใหม่ในชุด</button>
         <button class="btn btn-primary grow" data-a="edit">${icon('edit', 18)} แก้ไขชุด</button></div></div>`,
     onMount(sheet, close) {
       fillPhotos(sheet);
+      const box = sheet.querySelector('[data-compare]');
+      if (box)
+        end = mountCompare(box, list.map((p) => p.id), (pid) => {
+          close();
+          openProduct(pid);
+        });
       sheet.addEventListener('click', (e) => {
-        const open = e.target.closest('[data-open]')?.dataset.open;
         const a = e.target.closest('[data-a]')?.dataset.a;
-        if (!open && !a) return;
+        if (!a) return;
         close();
-        if (open) openProduct(open);
-        else if (a === 'add') openProduct('', { setId: id, group: list[0]?.group || group });
+        if (a === 'add') openProduct('', { setId: id, group: list[0]?.group || group });
         else editSet(store.get('productSets', id));
       });
     },
+    onClose: () => end?.(),
   });
 }
 
@@ -401,52 +413,293 @@ function editSet(s) {
 
 // ---------- เทียบสินค้า ----------
 
-// แถว: รหัส ชุด (ถ้าต่างชุดกัน) จุดสังเกต หัวข้อของชุด กลุ่ม ใช้ทำอะไร โน้ต · open = แตะชื่อเพื่อเปิดการ์ด
-function compareTable(ids, { open = false } = {}) {
+// หัวข้อที่มีทุกตัว [ชื่อ, ช่องใน product, แก้ในตารางแบบไหน] แบบว่าง = แก้ในหน้าสินค้า
+const BUILT_IN = [
+  ['รหัส', 'code', 'line'],
+  ['ชุด', 'set', ''],
+  ['จุดสังเกต', 'look', 'text'],
+  ['กลุ่ม', 'group', 'pick'],
+  ['ใช้ทำอะไร', 'use', 'text'],
+  ['ฟีเจอร์', 'feature', 'tags'],
+  ['วัสดุ', 'material', 'tags'],
+  ['อุปกรณ์', 'gear', 'text'],
+  ['ตัวยึด', 'mount', 'text'],
+  ['โน้ต', 'note', ''],
+];
+const NOT_HEADS = ['ชื่อ', 'ชื่อสินค้า', 'รูป', 'รูปสินค้า'];
+const lower = (s) => String(s || '').trim().toLowerCase();
+
+// แถวของตาราง: { key, label, edit, get(p), field (ไม่ใช่หัวข้อที่มีทุกตัว), own (หัวข้อที่เพิ่มเอง) }
+// all = เอาหัวข้อที่ยังว่างทุกตัวด้วย  extra = หัวข้อว่างที่เพิ่งเรียกขึ้นมาเติม
+function compareRows(list, { all = false, extra = new Set() } = {}) {
+  const sets = list.map((p) => W.setOf(p));
+  const oneSet = sets[0] && sets.every((s) => s?.id === sets[0].id);
+  // own = แก้ชื่อหรือลบหัวข้อจากตารางได้ (หัวข้อของชุดจัดการที่ แก้ไขชุด)
+  const field = (name, own) => ({ key: `f:${lower(name)}`, label: name, edit: 'line', own, field: true, get: (p) => W.fieldValue(p, name) });
+  const inSets = new Map(sets.flatMap((s) => s?.fields || []).map((f) => [lower(f.name), f.name]));
+  const get = { set: (p) => W.setOf(p)?.name || '', note: (p) => plain(p.note) };
+  const base = Object.fromEntries(BUILT_IN.map(([label, key, edit]) => [key, { key, label, edit, get: get[key] || ((p) => String(p[key] || '')) }]));
+  const { code, set, look, note, ...rest } = base;
+  return [
+    code,
+    ...(oneSet ? [] : [set]),
+    look,
+    ...[...inSets.values()].map((name) => field(name, false)),
+    ...Object.values(rest),
+    ...W.ownFields().filter((f) => !inSets.has(lower(f.name))).map((f) => field(f.name, true)),
+    note,
+  ].filter((r) => (all && r.field) || extra.has(r.key) || list.some((p) => r.get(p)));
+}
+
+const isDiffer = (r, list) => new Set(list.map((p) => lower(r.get(p)))).size > 1;
+const cellHtml = (r, p, edit) => {
+  const v = r.get(p);
+  if (!edit) return esc(v || '—');
+  const label = `${r.label} ของ ${p.name}`;
+  return `<button type="button" class="cmp-cell ${v ? '' : 'empty'}" aria-label="${esc(v ? `${label}: ${v}` : `เติม${label}`)}">${v ? esc(v) : r.edit ? '+ เติม' : '—'}</button>`;
+};
+
+// open = แตะชื่อเพื่อเปิดการ์ด  edit = แตะช่องเพื่อแก้ (ต้องเปิดผ่าน mountCompare)
+function compareTable(ids, { open = false, edit = false, extra } = {}) {
   const list = ids.map((id) => store.get('products', id)).filter(Boolean);
-  const setIds = list.map((p) => W.setOf(p)?.id || '');
-  const oneSet = setIds[0] && setIds.every((x) => x === setIds[0]);
-  const names = new Map();
-  for (const p of list) for (const f of W.setOf(p)?.fields || []) if (!names.has(f.name.toLowerCase())) names.set(f.name.toLowerCase(), f.name);
-  const val = (p, k) => String((typeof k === 'function' ? k(p) : p[k]) || '');
-  const rows = [
-    ['รหัส', 'code'],
-    ...(oneSet ? [] : [['ชุด', (p) => W.setOf(p)?.name]]),
-    ['จุดสังเกต', 'look'],
-    ...[...names.values()].map((n) => [n, (p) => W.fieldValue(p, n)]),
-    ['กลุ่ม', 'group'],
-    ['ใช้ทำอะไร', 'use'],
-    ['ฟีเจอร์', 'feature'],
-    ['วัสดุ', 'material'],
-    ['อุปกรณ์', 'gear'],
-    ['ตัวยึด', 'mount'],
-    ['โน้ต', (p) => plain(p.note)],
-  ]
-    .filter(([, k]) => list.some((p) => val(p, k)))
-    .map(([label, k]) => {
-      const differ = new Set(list.map((p) => val(p, k).trim().toLowerCase())).size > 1;
-      return `<tr class="${differ ? 'differ' : ''}"><th scope="row">${esc(label)}</th>${list.map((p) => `<td>${esc(val(p, k) || '—')}</td>`).join('')}</tr>`;
+  const rows = compareRows(list, { all: edit, extra })
+    .map((r) => {
+      const head = edit && r.own ? `<button type="button" class="cmp-head" data-head="${esc(r.label)}" aria-label="แก้หัวข้อ ${esc(r.label)}">${esc(r.label)} ${icon('edit', 12)}</button>` : esc(r.label);
+      return `<tr class="${isDiffer(r, list) ? 'differ' : ''}" ${edit ? `data-key="${esc(r.key)}"` : ''}><th scope="row">${head}</th>${list.map((p) => `<td ${edit ? `data-cell="${p.id}"` : ''}>${cellHtml(r, p, edit)}</td>`).join('')}</tr>`;
     })
     .join('');
   const head = (p) => (open ? `<button type="button" class="cmp-open" data-open="${p.id}">${photo(p, 'photo-sm')}<span>${esc(p.name)}</span></button>` : `${photo(p, 'photo-sm')}<span>${esc(p.name)}</span>`);
-  return `<div class="compare-wrap"><table class="compare">
+  return `<div class="compare-wrap"><table class="compare ${edit ? 'can-edit' : ''}">
     <thead><tr><th></th>${list.map((p) => `<th scope="col">${head(p)}</th>`).join('')}</tr></thead>
-    <tbody>${rows}</tbody></table></div><p class="hint">แถวสีฟ้าคือจุดที่ต่างกัน${open ? ' · แตะชื่อเพื่อเปิดการ์ด' : ''}</p>`;
+    <tbody>${rows}</tbody></table></div>
+    ${edit ? `<button type="button" class="ps-add cmp-add" data-add-head>${icon('plus', 16)} เพิ่มหัวข้อ</button>` : ''}
+    <p class="hint">${edit ? 'แตะช่องเพื่อเติมหรือแก้ บันทึกให้เอง · ' : ''}แถวสีฟ้าคือจุดที่ต่างกัน${open ? ' · แตะชื่อสินค้าเพื่อเปิดการ์ด' : ''}</p>`;
+}
+
+// ตารางที่แก้ได้ในตัว บันทึกทันทีที่ออกจากช่อง  go(id) = เปิดการ์ดสินค้า
+// คืนฟังก์ชันที่ต้องเรียกตอนปิดหน้าต่าง
+function mountCompare(box, ids, go) {
+  const quiet = { silent: true };
+  const extra = new Set();
+  let list = [];
+  let rows = [];
+  let now = null; // ช่องที่กำลังพิมพ์ { td, input, row, id }
+  let changed = false;
+
+  function draw() {
+    list = ids.map((id) => store.get('products', id)).filter(Boolean);
+    rows = compareRows(list, { all: true, extra });
+    box.innerHTML = compareTable(ids, { open: true, edit: true, extra });
+    fillPhotos(box);
+  }
+  const cells = (scope = box) => [...scope.querySelectorAll('[data-cell]')].filter((td) => rowOf(td).edit);
+  const rowOf = (td) => rows.find((r) => r.key === td.parentElement.dataset.key);
+
+  // เปลี่ยนเฉพาะแถวที่แก้ ไม่วาดทั้งตาราง ตำแหน่งที่เลื่อนไว้และช่องที่กำลังจะแตะต่อจะได้ไม่ขยับ
+  function redrawCell(td, row) {
+    list = list.map((p) => store.get('products', p.id) || p);
+    td.classList.remove('editing');
+    td.innerHTML = cellHtml(row, list.find((p) => p.id === td.dataset.cell), true);
+    td.parentElement.classList.toggle('differ', isDiffer(row, list));
+  }
+
+  function write(row, id, text) {
+    const p = store.get('products', id);
+    if (!p) return;
+    const v = row.edit === 'tags' ? W.tagsOf(text).join(', ') : row.edit === 'text' ? text.trim() : text.replace(/\s*\n\s*/g, ' ').trim();
+    if (v === row.get(p)) return;
+    if (row.key === 'code') {
+      const twin = v && W.products().find((o) => o.id !== id && lower(o.code) === lower(v));
+      if (twin) return toast(`รหัสนี้ใช้กับ "${twin.name}" แล้ว ยังไม่ได้เปลี่ยน`);
+    }
+    if (row.field) W.setFieldValue(id, row.label, v, quiet);
+    else store.patch('products', id, { [row.key]: v }, quiet);
+    changed = true;
+  }
+
+  function finish(keep = true) {
+    if (!now) return;
+    const { td, input, row, id } = now;
+    now = null;
+    if (keep) write(row, id, input.value);
+    redrawCell(td, row);
+  }
+
+  const grow = (el) => {
+    el.style.height = 'auto';
+    el.style.height = `${el.scrollHeight}px`;
+  };
+  function start(td) {
+    if (now?.td === td) return;
+    const row = rowOf(td);
+    const id = td.dataset.cell;
+    const p = store.get('products', id);
+    if (!p) return;
+    if (!row.edit) {
+      finish();
+      return go(id);
+    }
+    if (row.edit === 'pick') {
+      finish();
+      return pickWord({
+        title: `${row.label}ของ ${p.name}`,
+        placeholder: 'ค้นหา หรือพิมพ์กลุ่มใหม่',
+        options: W.groups().map((name) => ({ name })),
+        value: p.group || '',
+        none: 'ไม่อยู่ในกลุ่ม',
+        onPick(v) {
+          write(row, id, v.slice(0, 40));
+          redrawCell(td, row);
+        },
+      });
+    }
+    const input = document.createElement('textarea');
+    input.className = 'cmp-input';
+    input.rows = 1;
+    input.defaultValue = row.get(p);
+    if (row.field) input.maxLength = 200;
+    if (row.key === 'code') input.maxLength = 60;
+    if (row.edit === 'tags') input.placeholder = 'คั่นด้วยจุลภาค';
+    input.setAttribute('aria-label', `${row.label} ของ ${p.name}`);
+    input.enterKeyHint = td.nextElementSibling ? 'next' : 'done';
+    td.classList.add('editing');
+    td.replaceChildren(input);
+    // ช่องใหม่ได้โฟกัสก่อน แล้วค่อยปิดช่องเดิม คีย์บอร์ดมือถือจะได้ไม่หุบแล้วเด้ง
+    const last = now;
+    now = null;
+    input.focus({ preventScroll: true });
+    if (last) {
+      write(last.row, last.id, last.input.value);
+      redrawCell(last.td, last.row);
+    }
+    now = { td, input, row, id };
+    grow(input);
+    input.setSelectionRange(input.value.length, input.value.length);
+    td.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+
+  function addHead() {
+    finish();
+    const shown = new Set(rows.map((r) => r.key));
+    pickWord({
+      title: 'เพิ่มหัวข้อ',
+      placeholder: 'พิมพ์ชื่อหัวข้อ เช่น น้ำหนัก',
+      options: BUILT_IN.filter(([, key, edit]) => edit && !shown.has(key)).map(([name]) => ({ name, sub: 'มีในหน้าสินค้าอยู่แล้ว ยังว่างทุกตัว' })),
+      onPick(typed) {
+        const name = typed.replace(/\s+/g, ' ').trim().slice(0, 30);
+        const known = BUILT_IN.find(([label]) => lower(label) === lower(name));
+        if (NOT_HEADS.includes(lower(name)) || (known && !known[2])) return toast(`"${name}" แก้ได้ในหน้าสินค้า แตะชื่อสินค้าเพื่อเปิด`);
+        const old = rows.find((r) => lower(r.label) === lower(name));
+        if (old) toast(`มีหัวข้อ "${old.label}" อยู่แล้ว`);
+        else if (known) extra.add(known[1]);
+        else {
+          W.ensureOwnField(name, quiet);
+          changed = true;
+        }
+        draw();
+        const key = known ? known[1] : `f:${lower(name)}`;
+        const tds = cells([...box.querySelectorAll('[data-key]')].find((tr) => tr.dataset.key === key));
+        const td = tds.find((x) => x.querySelector('.empty'));
+        if (td && rowOf(td).edit !== 'pick') start(td);
+        else tds[0].scrollIntoView({ block: 'nearest' });
+      },
+    });
+  }
+
+  function editHead(name) {
+    finish();
+    openSheet({
+      title: 'แก้หัวข้อ',
+      body: `<form class="form" novalidate>
+        <label class="field"><span>ชื่อหัวข้อ</span><input name="name" value="${esc(name)}" maxlength="30" autocomplete="off" autofocus></label>
+        <p class="hint">หัวข้อนี้ใช้กับสินค้าทุกตัว แก้ชื่อตรงนี้แล้วเปลี่ยนทุกตัว</p>
+        <div class="sheet-actions"><button type="button" class="btn btn-danger-ghost" data-delete>${icon('trash', 18)} ลบหัวข้อ</button>
+          <button class="btn btn-primary grow">บันทึก</button></div></form>`,
+      onMount(sheet, close) {
+        const form = sheet.querySelector('form');
+        const done = () => {
+          changed = true;
+          close();
+          draw();
+        };
+        form.onsubmit = (e) => {
+          e.preventDefault();
+          const to = form.elements.name.value.replace(/\s+/g, ' ').trim();
+          if (!to) return form.elements.name.focus();
+          const taken = lower(to) !== lower(name) && [...BUILT_IN.map(([label]) => label), ...NOT_HEADS, ...W.ownFields().map((f) => f.name)].some((x) => lower(x) === lower(to));
+          if (taken) return toast(`มีหัวข้อ "${to}" อยู่แล้ว`);
+          W.renameOwnField(name, to, quiet);
+          done();
+        };
+        sheet.querySelector('[data-delete]').onclick = async () => {
+          const n = W.products().filter((p) => W.ownValue(p, name)).length;
+          if (!(await confirmBox(`ลบหัวข้อ "${name}"?${n ? ` ค่าที่เติมไว้ ${n} ตัวจะหายไปด้วย` : ''}`, { ok: 'ลบหัวข้อ', danger: true }))) return;
+          W.deleteOwnField(name, quiet);
+          done();
+        };
+      },
+    });
+  }
+
+  // แตะช่องอื่นระหว่างพิมพ์: อย่าเพิ่งออกจากช่องเดิม ไม่งั้นตารางขยับก่อนแล้วแตะไม่โดน
+  box.addEventListener('mousedown', (e) => now && e.target !== now.input && e.target.closest('[data-cell], button') && e.preventDefault());
+  box.addEventListener('click', (e) => {
+    const td = e.target.closest('[data-cell]');
+    if (td) return start(td);
+    const open = e.target.closest('[data-open]')?.dataset.open;
+    const head = e.target.closest('[data-head]')?.dataset.head;
+    if (open) {
+      finish();
+      go(open);
+    } else if (head) editHead(head);
+    else if (e.target.closest('[data-add-head]')) addHead();
+  });
+  box.addEventListener('focusout', (e) => e.target === now?.input && finish());
+  box.addEventListener('input', (e) => e.target === now?.input && grow(e.target));
+  box.addEventListener('keydown', (e) => {
+    if (e.target !== now?.input || e.isComposing) return;
+    const { td, row } = now;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      finish(false);
+      td.querySelector('button').focus();
+    } else if (e.key === 'Tab') {
+      const all = cells().filter((x) => rowOf(x).edit !== 'pick');
+      const next = all[all.indexOf(td) + (e.shiftKey ? -1 : 1)];
+      if (!next) return;
+      e.preventDefault();
+      start(next);
+    } else if (e.key === 'Enter' && !(e.shiftKey && row.edit === 'text')) {
+      e.preventDefault();
+      if (td.nextElementSibling) return start(td.nextElementSibling);
+      finish();
+      td.querySelector('button').focus();
+    }
+  });
+
+  // พับแอปทั้งที่พิมพ์ค้าง: เก็บไว้ก่อน ช่องยังเปิดให้พิมพ์ต่อ
+  const flush = () => now && document.visibilityState === 'hidden' && write(now.row, now.id, now.input.value);
+  document.addEventListener('visibilitychange', flush);
+  draw();
+  return () => {
+    document.removeEventListener('visibilitychange', flush);
+    finish();
+    if (changed) store.redraw();
+  };
 }
 
 export function compare(ids) {
+  let end;
   openSheet({
     title: 'เทียบสินค้า',
-    body: compareTable(ids, { open: true }),
+    body: '<div data-compare></div>',
     onMount(sheet, close) {
-      fillPhotos(sheet);
-      sheet.addEventListener('click', (e) => {
-        const open = e.target.closest('[data-open]')?.dataset.open;
-        if (!open) return;
+      end = mountCompare(sheet.querySelector('[data-compare]'), ids, (id) => {
         close();
-        openProduct(open);
+        openProduct(id);
       });
     },
+    onClose: () => end(),
   });
 }
 
@@ -482,7 +735,7 @@ function importSheet() {
     title: 'วางสินค้าจาก Excel',
     body: `<form class="form" novalidate>
       <p class="small">ลากเลือกตารางใน Excel แล้วคัดลอกมาวาง ถ้ามีหัวตาราง แอปจะจับคู่คอลัมน์ให้เอง ถ้าไม่มี ให้เรียงเป็น รหัส, ชื่อ, กลุ่ม, จุดสังเกต, ใช้ทำอะไร, โน้ต, ชุด, อุปกรณ์, ตัวยึด, ฟีเจอร์, วัสดุ</p>
-      <p class="small muted">คอลัมน์ "ชุด" ใช้จัดสินค้าที่หน้าตาเหมือนกันเข้าชุดเดียวกัน ส่วนคอลัมน์อื่นที่แอปไม่รู้จัก (เช่น วัตต์ ขนาด) จะกลายเป็นหัวข้อเทียบของชุดนั้น ตัวที่ไม่มีชุดจะเก็บไว้ในโน้ต</p>
+      <p class="small muted">คอลัมน์ "ชุด" ใช้จัดสินค้าที่หน้าตาเหมือนกันเข้าชุดเดียวกัน ส่วนคอลัมน์อื่นที่แอปไม่รู้จัก (เช่น วัตต์ ขนาด) จะกลายเป็นหัวข้อเทียบของชุดนั้น ตัวที่ไม่มีชุดจะเก็บไว้ในโน้ต ถ้าชื่อตรงกับหัวข้อที่เพิ่มเองไว้ จะเข้าหัวข้อนั้นให้</p>
       <label class="field"><span>ตาราง</span><textarea class="paste-box" name="text" rows="8" wrap="off"></textarea></label>
       <div data-preview></div>
       <div class="sheet-actions"><button class="btn btn-primary grow" disabled>นำเข้า</button></div></form>`,
@@ -499,6 +752,7 @@ function importSheet() {
         form.querySelector('[data-preview]').innerHTML = items.length
           ? `<p class="hint top">${r.header ? 'พบหัวตาราง' : 'ไม่พบหัวตาราง ใช้ลำดับคอลัมน์'} · ตัวอย่าง ${Math.min(3, items.length)} ตัวแรก</p>
              ${sets.length ? `<p class="hint top">ชุด: ${esc(sets.join(', '))}${r.extras.length ? ` · หัวข้อเทียบ: ${esc(r.extras.join(', '))}` : ''}</p>` : r.extras.length ? `<p class="hint top">ไม่มีคอลัมน์ชุด คอลัมน์ ${esc(r.extras.join(', '))} จะเก็บไว้ในโน้ต</p>` : ''}
+             ${r.own.length ? `<p class="hint top">เข้าหัวข้อที่เพิ่มเอง: ${esc(r.own.join(', '))}</p>` : ''}
              ${items
                .slice(0, 3)
                .map((it) => `<div class="import-row">${W.COLUMNS.filter(([k]) => it[k]).map(([k, label]) => `<span><small>${label}</small> ${esc(it[k])}</span>`).join('')}${Object.entries(it.extra || {}).map(([k, v]) => `<span><small>${esc(k)}</small> ${esc(v)}</span>`).join('')}</div>`)
