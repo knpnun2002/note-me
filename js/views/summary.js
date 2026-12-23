@@ -142,19 +142,19 @@ export function render(root) {
     <p class="hint center">▲▼ เทียบกับ${unit}ก่อน${isNow ? 'ในจำนวนวันเท่ากัน' : ''}</p>
     ${
       now.moodDays.length
-        ? `${secTitle('habits', 'อารมณ์', `เฉลี่ย ${MOODS[Math.round(now.mood) - 1]}`)}<div class="card pad mood-summary">${MOODS.map((m, i) => `<div class="${now.moods[i] ? '' : 'none'}"><span>${m}</span><b>${now.moods[i]}</b></div>`).join('')}</div>`
+        ? `${secTitle('อารมณ์', `เฉลี่ย ${MOODS[Math.round(now.mood) - 1]}`)}<div class="card pad mood-summary">${MOODS.map((m, i) => `<div class="${now.moods[i] ? '' : 'none'}"><span>${m}</span><b>${now.moods[i]}</b></div>`).join('')}</div>`
         : ''
     }
     ${
       now.cats.length
-        ? `${secTitle('money', 'ใช้เงินกับอะไร')}<div class="card pad">${now.cats
+        ? `${secTitle('ใช้เงินกับอะไร')}<div class="card pad">${now.cats
             .slice(0, 5)
             .map(([id, v]) => `<div class="cat-line"><div class="row-between small"><span><i class="dot" style="background:${catOf(id).color}"></i>${esc(catOf(id).name)}</span><span>${money(v)}</span></div>${progress(v / now.cats[0][1], catOf(id).color)}</div>`)
             .join('')}</div>`
         : ''
     }`
     }
-    ${isNow ? `${secTitle('life', 'ชีวิต 6 ด้าน', `<a class="link" href="#/life">ดูทั้งหมด</a>`)}${areaStrip()}` : ''}`;
+    ${isNow ? `${secTitle('ชีวิต 6 ด้าน', `<a class="link" href="#/life">ดูทั้งหมด</a>`)}${areaStrip()}` : ''}`;
 
   for (const r of root.querySelectorAll('[name=smode]'))
     r.onchange = () => {

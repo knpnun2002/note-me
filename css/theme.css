@@ -1,0 +1,174 @@
+/* หน้าตาแมวส้ม: ท้องฟ้าด้านบน แมวหนึ่งตัวต่อหน้า เนื้อหาอยู่บนแผ่นเรียบ
+   โหลดต่อจาก style.css (สีหลักอยู่ใน :root ของไฟล์นั้น) data-time = day | night ตั้งจากเวลาจริงใน index.html */
+
+:root {
+  --sky: url(art/sky-day.svg); --sky-top: #a9d5e6; --on-sky: #2f3350; --on-sky-soft: rgb(255 255 255 / 0.6);
+  --cat: url(art/cat-day.svg); --peek: url(art/peek-day.svg);
+  --side: 0px; /* ความกว้างเมนูซ้ายบนคอม */
+  --edge: 26px; /* มุมโค้งของแผ่นเนื้อหา */
+  --band: calc(112px + env(safe-area-inset-top)); /* ความสูงท้องฟ้า */
+}
+[data-time='night'] {
+  --sky: url(art/sky-night.svg); --sky-top: #46558a; --on-sky: #fff; --on-sky-soft: rgb(255 255 255 / 0.18);
+  --cat: url(art/cat-night.svg); --peek: url(art/peek-night.svg);
+}
+
+/* ---------- ท้องฟ้า แผ่นเนื้อหา และแมว ---------- */
+
+body { position: relative; isolation: isolate; min-height: 100vh; font-size: 16px; }
+body:has(.main[data-route='home']) { --band: calc(268px + env(safe-area-inset-top)); }
+body::before {
+  content: '';
+  position: absolute;
+  z-index: -3;
+  top: 0; left: var(--side); right: 0;
+  height: var(--band);
+  background: var(--sky-top) var(--sky) -390px 0 / auto 300px;
+}
+body:has(.main[data-route='home'])::before { background-position: -118px 100%; }
+body::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  top: calc(var(--band) - var(--edge)); left: var(--side); right: 0;
+  height: 70px;
+  border-radius: var(--edge) var(--edge) 0 0;
+  background: var(--bg);
+}
+/* แมวโผล่ครึ่งหน้าเหนือขอบแผ่น ส่วนหน้าหลักนอนอยู่บนขอบ */
+.main::before {
+  --w: 78px;
+  content: '';
+  position: absolute;
+  pointer-events: none;
+  top: calc(var(--band) - var(--edge) - var(--w) * 0.55);
+  left: calc(var(--side) + (100% - var(--side)) / 2 - var(--w) / 2);
+  width: var(--w); height: calc(var(--w) * 2 / 3);
+  background: var(--peek) 0 0 / 100% 100% no-repeat;
+}
+.main[data-route='home']::before {
+  --w: 156px;
+  top: calc(var(--band) - var(--edge) - var(--w) * 0.527);
+  left: auto; right: 20px;
+  height: calc(var(--w) * 150 / 220);
+  background-image: var(--cat);
+}
+
+h1 { font-size: 30px; line-height: 1.25; }
+:is(h1, h2, .sec-title, .section-label, .tile-text b, .hero-amount, .day-card-main > b) { font-family: Mitr, var(--font); font-weight: 500; letter-spacing: 0; }
+.main { padding-left: 18px; padding-right: 18px; }
+.page-head { min-height: 44px; margin-bottom: 40px; color: var(--on-sky); }
+.page-head .icon-btn { color: inherit; }
+.page-head .icon-btn:active { background: var(--on-sky-soft); }
+.page-head .btn { background: var(--on-sky-soft); color: inherit; box-shadow: none; }
+
+/* ---------- การ์ดและแถว ---------- */
+
+.card { border: 0; }
+.card + .card { margin-top: 12px; }
+.tiles .tile, .area-grid .area-card, .more-grid .more-item, .stat-grid .stat-box { margin: 0; }
+.more-grid, .area-grid, .stat-grid { gap: 12px; }
+.section-label { margin-top: 28px; font-size: 17px; }
+.link { font-size: 14.5px; }
+.row { min-height: 64px; }
+.row-sub, .small { font-size: 13.5px; }
+.emoji-tile { width: 42px; height: 42px; border-radius: 14px; font-size: 21px; background: var(--surface-2); }
+.more, .t-later { opacity: 0.5; }
+.more-item .emoji-tile { width: 46px; height: 46px; font-size: 24px; background: color-mix(in srgb, var(--c) 24%, #fff); }
+.list > .add-row { color: var(--accent); font-weight: 500; }
+.notice, .notice.soft { border-radius: 18px; color: var(--text); }
+.wallet-card { border: 0; background: var(--surface); }
+.wallet-card .wsaved { color: var(--muted); }
+
+.mood-card { min-height: 60px; margin-top: 12px; padding: 8px 10px 8px 18px; font-size: 15px; }
+.mood { opacity: 0.5; }
+.mood-card .mood { width: 40px; }
+.mood.sel { background: var(--accent-soft); }
+.area-strip { padding: 18px 8px 14px; }
+.area-strip .state-dot { display: none; } /* วงแหวนบอกอยู่แล้ว ข้อความเต็มอยู่ในหน้าชีวิต */
+.area-strip button { gap: 7px; }
+.area-name { -webkit-line-clamp: 3; }
+.area-ring { --c-soft: color-mix(in srgb, var(--c) 78%, #cbb39b); }
+.area-ring circle { stroke-width: 3; }
+.area-ring .arc { stroke: var(--c-soft); }
+
+/* ติ๊กกิจวัตรแล้วเป็นรอยเท้าแมว */
+.habit-row .check { width: 32px; height: 32px; border-width: 1.8px; border-radius: 50%; border-color: color-mix(in srgb, var(--accent) 28%, #fff); }
+.habit-row .check.on { background: var(--accent); border-color: var(--accent); }
+.habit-row .check.on .ic { display: none; }
+.habit-row .check.on::after { content: ''; width: 20px; height: 20px; background: #fff; -webkit-mask: url(art/paw.svg) center / contain; mask: url(art/paw.svg) center / contain; }
+
+.task-row { min-height: 56px; }
+.t-time { color: var(--text); font-weight: 500; }
+.tcheck { width: 24px; height: 24px; background: none; }
+.late-bar { border-radius: 18px; padding: 8px 8px 8px 18px; }
+.late-main, .late-btn { color: var(--danger); font-weight: 500; }
+.star-cta { border: 0; border-radius: 18px; padding: 14px; }
+.day-card { padding: 18px; }
+.day-card:not(.other), .insights, .review-card.has-due { box-shadow: none; }
+:is(.insights, .review-card) .emoji-tile { background: var(--surface); }
+.hero { padding: 20px; }
+.hero-amount { font-size: 42px; }
+.hero-bar { height: 12px; }
+
+/* ---------- ปุ่มและแท็บ ---------- */
+
+.btn { min-height: 46px; border: 0; border-radius: 15px; box-shadow: var(--shadow); }
+.btn-sm { min-height: 36px; border-radius: 12px; box-shadow: none; }
+.btn-primary { box-shadow: none; }
+:is(.card, .sheet, .page) .btn:not(.btn-primary, .btn-danger) { background: var(--surface-2); box-shadow: none; }
+.home-actions { gap: 10px; }
+.home-actions .btn { min-height: 52px; font-size: 14.5px; }
+.home-actions .btn .ic, .quick-money .btn .ic { color: var(--accent); }
+.tabs { gap: 2px; margin: 0 -18px 18px; padding: 0 14px; }
+.tabs button { padding: 9px 15px; background: none; font-size: 15px; }
+.chip small { margin-left: 5px; }
+.fab { border-radius: 24px; box-shadow: 0 10px 24px -6px color-mix(in srgb, var(--accent) 60%, transparent); }
+.sheet { border-radius: 28px 28px 0 0; }
+
+/* ---------- เมนู: แถบลอยบนมือถือ ท้องฟ้าด้านซ้ายบนคอม ---------- */
+
+/* เนื้อหาค่อยๆ จางหายใต้แถบเมนู */
+.main::after { content: ''; position: fixed; z-index: 5; left: 0; right: 0; bottom: 0; height: 104px; pointer-events: none; background: linear-gradient(transparent, var(--bg) 82%); }
+.nav {
+  left: 14px; right: 14px;
+  bottom: max(12px, calc(env(safe-area-inset-bottom) - 6px));
+  padding: 6px;
+  border: 0;
+  border-radius: 28px;
+  background: rgb(255 255 255 / 0.84);
+  box-shadow: 0 12px 34px -8px rgb(47 51 80 / 0.34);
+}
+.nav a { padding: 7px 0 5px; border-radius: 22px; font-size: 11.5px; }
+.nav a.sel, .nav a.within { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+
+@media (min-width: 600px) and (max-width: 899px) {
+  /* เนื้อหาอยู่กลางจอ: ดวงอาทิตย์ต้องไม่อยู่หลังตัวหนังสือ แมวอยู่แนวเดียวกับการ์ด */
+  body:has(.main[data-route='home'])::before { background-position: 40px 100%; }
+  .main[data-route='home']::before { --w: 180px; right: max(24px, calc((100% - 720px) / 2 + 22px)); }
+}
+@media (min-width: 640px) { .sheet { border-radius: 28px; } }
+
+@media (min-width: 900px) {
+  :root { --side: 220px; --band: 132px; }
+  body:has(.main[data-route='home']) { --band: 292px; }
+  body::before { background-size: auto 420px; background-position: -600px 0; }
+  body:has(.main[data-route='home'])::before { background-size: auto 340px; background-position: 0 -30px; }
+  .main { padding: 36px 32px 60px; }
+  .main::before { --w: 104px; }
+  .main[data-route='home']::before { --w: 224px; right: 84px; }
+  .main::after { display: none; }
+  .page-head { margin-bottom: 46px; }
+  .nav {
+    left: 0; right: auto; bottom: 0;
+    padding: 28px 14px;
+    border-radius: 0;
+    box-shadow: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background: var(--sky-top) var(--sky) 0 100% / auto 420px no-repeat;
+    color: var(--on-sky);
+  }
+  .nav a { padding: 11px 14px; border-radius: 14px; font-size: 15.5px; color: color-mix(in srgb, var(--on-sky) 86%, transparent); }
+  .nav a.sel { background: var(--on-sky-soft); color: var(--on-sky); }
+}

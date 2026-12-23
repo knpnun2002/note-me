@@ -87,6 +87,10 @@ async function start() {
   });
   addEventListener('hashchange', render);
 
+  // เปิดแอปค้างไว้จนฟ้ามืดหรือสว่าง (setSky อยู่ใน index.html)
+  setInterval(setSky, 60000);
+  document.addEventListener('visibilitychange', setSky);
+
   // เปิดแอปข้ามวัน: วาดใหม่ให้ "วันนี้" ถูกต้อง และสร้างรายการประจำที่ถึงกำหนด
   let day = new Date().toDateString();
   document.addEventListener('visibilitychange', () => {

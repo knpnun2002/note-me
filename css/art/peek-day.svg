@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 80"><defs>
+<linearGradient id="f" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f9c184"/><stop offset="1" stop-color="#ee9c58"/></linearGradient>
+<linearGradient id="b" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6b574"/><stop offset="1" stop-color="#e58f4c"/></linearGradient>
+<linearGradient id="c" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fffaf2"/><stop offset="1" stop-color="#fbe8d3"/></linearGradient>
+</defs>
+<clipPath id="k"><rect width="120" height="66"/></clipPath><g clip-path="url(#k)"><g transform="translate(60 57)">
+<path d="M-41 -10C-46 -30 -44 -44 -38 -48C-32 -50 -20 -41 -13 -33Z" fill="url(#f)"/><path d="M41 -10C46 -30 44 -44 38 -48C32 -50 20 -41 13 -33Z" fill="url(#f)"/>
+<path d="M-36 -20C-39 -32 -38 -39 -35 -41C-31 -42 -25 -36 -20 -31Z" fill="#f6b0a2"/><path d="M36 -20C39 -32 38 -39 35 -41C31 -42 25 -36 20 -31Z" fill="#f6b0a2"/>
+<path d="M0 -36C28 -36 46 -20 46 3C46 25 26 35 0 35C-26 35 -46 25 -46 3C-46 -20 -28 -36 0 -36Z" fill="url(#f)"/>
+<g fill="none" stroke="#d67b3a" stroke-width="5" stroke-linecap="round"><path d="M0 -33v13"/><path d="M-12 -31.500v8"/><path d="M12 -31.500v8"/></g>
+<g fill="none" stroke="#d67b3a" stroke-width="4" stroke-linecap="round"><path d="M-45 5h7M-43 14h6M45 5h-7M43 14h-6"/></g>
+<path d="M0 6C10 4 21 11 21 20C21 30 11 33.500 0 33.500C-11 33.500 -21 30 -21 20C-21 11 -10 4 0 6Z" fill="url(#c)"/>
+<ellipse cx="-29" cy="14" rx="6.500" ry="4" fill="#f39a84" opacity=".62"/><ellipse cx="29" cy="14" rx="6.500" ry="4" fill="#f39a84" opacity=".62"/>
+<ellipse cx="-19" cy="1" rx="5.4" ry="6.6" fill="#3d2a25"/><circle cx="-17.2" cy="-1.4" r="2" fill="#fff"/><ellipse cx="19" cy="1" rx="5.4" ry="6.6" fill="#3d2a25"/><circle cx="20.8" cy="-1.4" r="2" fill="#fff"/>
+<path d="M-4.200 10.500C-2 9.400 2 9.400 4.200 10.500C4.600 12.500 1.500 15 0 15C-1.500 15 -4.600 12.500 -4.200 10.500Z" fill="#e0776b"/>
+<path d="M-8 18.500C-7 22.500 -1 22.500 0 16.500C1 22.500 7 22.500 8 18.500" fill="none" stroke="#4a332c" stroke-width="2.300" stroke-linecap="round" stroke-linejoin="round"/></g></g><g><rect x="12.5" y="52" width="19" height="25" rx="9.500" fill="url(#c)"/><path d="M19 71.5v3.500M25 71.5v3.500" stroke="#dcb795" stroke-width="1.800" stroke-linecap="round"/></g><g><rect x="88.5" y="52" width="19" height="25" rx="9.500" fill="url(#c)"/><path d="M95 71.5v3.500M101 71.5v3.500" stroke="#dcb795" stroke-width="1.800" stroke-linecap="round"/></g></svg>

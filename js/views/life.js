@@ -36,7 +36,7 @@ export function render(root) {
   const loose = Life.unsortedHabits().length;
   root.innerHTML = `
     <header class="page-head"><h1>ชีวิต</h1></header>
-    ${secTitle('grid', 'ชีวิต 6 ด้าน', `${Life.WINDOW} วันที่ผ่านมา`)}
+    ${secTitle('ชีวิต 6 ด้าน', `${Life.WINDOW} วันที่ผ่านมา`)}
     ${loose ? `<div class="notice">${icon('habits')}<span>มีกิจวัตร ${loose} อย่างที่ยังไม่ได้บอกว่าอยู่ด้านไหน</span><button class="btn btn-sm" data-act="sort">จัดเลย</button></div>` : ''}
     <div class="area-grid">${Life.areas()
       .map((a) => {
@@ -46,7 +46,7 @@ export function render(root) {
           <span class="row-text"><b>${esc(a.name)}</b><span class="state ${cls}">${label}</span><small class="muted">${st.rate != null ? `กิจวัตร ${pct(st.rate)}` : st.activity ? `${st.activity} ครั้ง` : st.habits.length ? `${st.habits.length} กิจวัตร` : '—'}</small></span></button>`;
       })
       .join('')}</div>
-    ${secTitle('goal', 'เป้าหมายชีวิต')}
+    ${secTitle('เป้าหมายชีวิต')}
     ${open.map(goalCard).join('') || `<div class="card">${emptyState('ยังไม่มีเป้าหมาย ลองเขียนสิ่งที่อยากให้เกิดขึ้นในปีนี้')}</div>`}
     ${done.length ? `<h3 class="section-label">สำเร็จแล้ว</h3>${done.map(goalCard).join('')}` : ''}
     <div class="fab-space"></div>

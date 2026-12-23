@@ -435,7 +435,7 @@ function budgetCard(s) {
 function categoryCard(s) {
   const rows = [...s.byCat.entries()].sort((a, b) => b[1] - a[1]);
   if (!rows.length) return '';
-  return `${secTitle('chart', 'จ่ายไปกับอะไร', '<span class="muted">แตะเพื่อดูรายการ</span>')}
+  return `${secTitle('จ่ายไปกับอะไร', '<span class="muted">แตะเพื่อดูรายการ</span>')}
     <div class="card pad cat-bars">${rows
       .map(([id, v]) => {
         const c = catOf(id);

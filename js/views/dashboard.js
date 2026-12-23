@@ -18,24 +18,16 @@ import { goalCard, addToGoal } from './goals.js';
 
 function greeting() {
   const h = new Date().getHours();
+  if (h < 5) return 'สวัสดีตอนดึก'; // ท้องฟ้ายังมืดอยู่ (setSky ใน index.html)
   if (h < 11) return 'สวัสดีตอนเช้า';
   if (h < 16) return 'สวัสดีตอนบ่าย';
   if (h < 19) return 'สวัสดีตอนเย็น';
   return 'สวัสดีตอนค่ำ';
 }
 
-// ---------- แบนเนอร์ (ภาพวาดในตัว หรือรูปความฝันที่ผู้ใช้เลือก เก็บในเครื่องนี้เท่านั้น) ----------
+// ---------- แบนเนอร์ (ท้องฟ้าใน theme.css หรือรูปความฝันที่ผู้ใช้เลือก เก็บในเครื่องนี้เท่านั้น) ----------
 
 const BANNER_KEY = 'banner';
-const ART = `<svg viewBox="0 0 600 148" preserveAspectRatio="xMaxYMax slice" aria-hidden="true">
-  <defs><linearGradient id="sky" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#cfe6ff"/><stop offset="1" stop-color="#ffd9c7"/></linearGradient></defs>
-  <rect width="600" height="148" fill="url(#sky)"/>
-  <circle cx="548" cy="56" r="15" fill="#fff3d6"/>
-  <path d="M362 148 486 52l114 88v8z" fill="#8fa6cf"/>
-  <path d="m458 74 28-22 29 22-14 5-14-9-13 10z" fill="#fff"/>
-  <path d="M0 148v-12l110-13 115 16 105-19 100 18 90-14 80 12v12z" fill="#5f7db4"/>
-</svg>`;
-
 let photoUrl; // undefined = ยังไม่ได้อ่านจากเครื่อง, null = ไม่มีรูป
 
 async function loadPhoto() {
@@ -49,7 +41,6 @@ async function showPhoto(root) {
   const url = await loadPhoto();
   const box = root.querySelector('.banner');
   if (!url || !box || box.classList.contains('has-photo')) return;
-  box.querySelector('svg')?.remove();
   const img = document.createElement('img');
   img.src = url;
   img.alt = '';
@@ -80,7 +71,7 @@ function bannerSheet(root) {
     body: `<div class="form">
       <p class="muted small">ใส่รูปความฝันของคุณ เช่น ที่เที่ยวหรือบ้านที่อยากได้ รูปเก็บไว้ในเครื่องนี้เท่านั้น ไม่ซิงค์ไปเครื่องอื่น</p>
       <label class="field"><span>เลือกรูป</span><input type="file" accept="image/*" data-file></label>
-      ${photoUrl ? '<button type="button" class="btn btn-danger-ghost" data-reset>กลับไปใช้ภาพวาดเดิม</button>' : ''}
+      ${photoUrl ? '<button type="button" class="btn btn-danger-ghost" data-reset>กลับไปใช้ท้องฟ้า</button>' : ''}
     </div>`,
     onMount(sheet, close) {
       const save = async (blob) => {
@@ -143,9 +134,7 @@ export function render(root) {
     `<a class="card tile" href="${href}" ${attr}>${ringIcon(ratio, color, ic)}<span class="tile-text"><small>${label}</small><b>${value}</b></span></a>`;
 
   root.innerHTML = `
-    ${notice}
     <header class="banner">
-      ${ART}
       <div class="banner-text">
         <span class="banner-date">${fmtDateLong(t)}</span>
         <h1>${greeting()}</h1>
@@ -156,22 +145,23 @@ export function render(root) {
     </header>
 
     <div class="tiles">
-      ${tile('#/plan', taskTotal ? doneToday / taskTotal : 0, '#2563eb', 'plan', 'งานวันนี้', `${doneToday} / ${taskTotal}`)}
-      ${tile('#/habits', hp.total ? hp.done / hp.total : 0, '#10b981', 'habits', 'กิจวัตร', `${hp.done} / ${hp.total}`)}
-      ${tile('#/money', left + safe.spent > 0 ? left / (left + safe.spent) : 0, '#f5a50b', 'money', 'เหลือใช้จริง', money(left))}
-      ${tile('#/money', goalRatio, '#8b5cf6', 'goal', 'เป้าออม', openGoals.length ? `${Math.round(goalRatio * 100)}%` : '—', 'data-goals')}
+      ${tile('#/plan', taskTotal ? doneToday / taskTotal : 0, 'var(--c1)', 'plan', 'งานวันนี้', `${doneToday} / ${taskTotal}`)}
+      ${tile('#/habits', hp.total ? hp.done / hp.total : 0, 'var(--c2)', 'habits', 'กิจวัตร', `${hp.done} / ${hp.total}`)}
+      ${tile('#/money', left + safe.spent > 0 ? left / (left + safe.spent) : 0, 'var(--c3)', 'money', 'เหลือใช้จริง', money(left))}
+      ${tile('#/money', goalRatio, 'var(--c4)', 'goal', 'เป้าออม', openGoals.length ? `${Math.round(goalRatio * 100)}%` : '—', 'data-goals')}
     </div>
+    ${notice}
 
     <div class="card mood-card"><span>${mood ? 'อารมณ์วันนี้' : 'วันนี้รู้สึกยังไง'}</span><div role="group" aria-label="อารมณ์วันนี้">
       ${MOODS.map((m, i) => `<button class="mood ${mood === i + 1 ? 'sel' : ''}" data-act="mood" data-mood="${i + 1}" aria-pressed="${mood === i + 1}">${m}</button>`).join('')}</div></div>
 
-    ${secTitle('life', 'ชีวิต 6 ด้าน', '<a class="link" href="#/life">ดูทั้งหมด</a>')}
+    ${secTitle('ชีวิต 6 ด้าน', '<a class="link" href="#/life">ดูทั้งหมด</a>')}
     ${areaStrip()}
 
     <div class="home-grid">
       <div>
         <section>
-          ${secTitle('book', 'เรียนรู้', `<a class="link" href="#/learn">${studied.length ? 'เรียนแล้ววันนี้ ✓' : 'ดูทั้งหมด'}</a>`)}
+          ${secTitle('เรียนรู้', `<a class="link" href="#/learn">${studied.length ? 'เรียนแล้ววันนี้ ✓' : 'ดูทั้งหมด'}</a>`)}
           ${due ? `<button class="card pad review-card has-due" data-act="review"><span class="emoji-tile">🧠</span><span class="row-text"><b>ถึงเวลาทบทวน ${due} เรื่อง</b></span>${icon('right')}</button>` : ''}
           <div class="home-actions">
             <button class="btn" data-act="study-pick">${icon('book', 18)} ${running?.kind === 'study' ? 'เรียนจบ' : 'เริ่มเรียน'}</button>
@@ -180,14 +170,14 @@ export function render(root) {
           </div>
         </section>
         <section>
-          ${secTitle('habits', 'กิจวัตรวันนี้', `<a class="link" href="#/habits">${hp.allDone ? 'ทำครบแล้ว 🎉' : 'ดูทั้งหมด'}</a>`)}
+          ${secTitle('กิจวัตรวันนี้', `<a class="link" href="#/habits">${hp.allDone ? 'ทำครบแล้ว 🎉' : 'ดูทั้งหมด'}</a>`)}
           <div class="card">
             ${habits.length ? `${hp.total ? `<div class="pad-x">${progress(hp.done / hp.total, 'var(--success)')}</div>` : ''}<div class="list">${habits.map((h) => habitRow(h, t)).join('')}</div>` : emptyState('ยังไม่มีกิจวัตรสำหรับวันนี้')}
           </div>
         </section>
 
         <section>
-          ${secTitle('plan', 'งานวันนี้', `<a class="link" href="#/plan">${openTasks.length ? `เหลือ ${openTasks.length}` : 'ดูทั้งหมด'}</a>`)}
+          ${secTitle('งานวันนี้', `<a class="link" href="#/plan">${openTasks.length ? `เหลือ ${openTasks.length}` : 'ดูทั้งหมด'}</a>`)}
           <div class="list card tasks">
             ${openTasks.length ? openTasks.slice(0, 5).map((x) => taskRow(x, { showDate: x.date !== t })).join('') : emptyState(doneToday ? 'ทำครบทุกงานแล้ว 👏' : 'ไม่มีงานวันนี้')}
             <button class="add-row" data-act="quick-task">${icon('plus', 18)} เพิ่มงาน</button>
@@ -197,7 +187,7 @@ export function render(root) {
 
       <div>
         <section>
-          ${secTitle('money', 'การเงินเดือนนี้', '<a class="link" href="#/money">ดูทั้งหมด</a>')}
+          ${secTitle('การเงินเดือนนี้', '<a class="link" href="#/money">ดูทั้งหมด</a>')}
           <a class="card pad money-line" href="#/money">
             ใช้ได้วันละ ~<b>${money(Math.floor(safe.perDay))}</b> · อีก ${safe.daysLeft} วันสิ้นเดือน
             ${pendingSlips ? `<div class="warn">สลิปรอยืนยัน ${pendingSlips} รายการ ›</div>` : ''}
@@ -211,9 +201,9 @@ export function render(root) {
           ${recent.length ? `<div class="list card">${recent.map(txRow).join('')}</div>` : ''}
         </section>
 
-        ${lifeGoals.length ? `<section>${secTitle('goal', 'เป้าหมายชีวิต', '<a class="link" href="#/life">ดูทั้งหมด</a>')}${lifeGoals.map(lifeGoalCard).join('')}</section>` : ''}
+        ${lifeGoals.length ? `<section>${secTitle('เป้าหมายชีวิต', '<a class="link" href="#/life">ดูทั้งหมด</a>')}${lifeGoals.map(lifeGoalCard).join('')}</section>` : ''}
 
-        ${openGoals.length ? `<section>${secTitle('goal', 'เป้าออม', '<a class="link" href="#/money" data-goals>ดูทั้งหมด</a>')}${openGoals.slice(0, 2).map(goalCard).join('')}</section>` : ''}
+        ${openGoals.length ? `<section>${secTitle('เป้าออม', '<a class="link" href="#/money" data-goals>ดูทั้งหมด</a>')}${openGoals.slice(0, 2).map(goalCard).join('')}</section>` : ''}
       </div>
     </div>
   `;

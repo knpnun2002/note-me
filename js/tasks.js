@@ -10,9 +10,9 @@ import * as store from './store.js';
 import { today, addDays, weekday, weekStart, parseKey, pad, daysInMonth, monthOf, addMonths, dayDiff, fmtDate, TH_DAYS, TH_DAYS_SHORT } from './utils.js';
 
 export const PRIORITIES = {
-  1: { name: 'P1', label: 'ด่วนมาก', color: '#e5484d' },
-  2: { name: 'P2', label: 'สำคัญ', color: '#f08c00' },
-  3: { name: 'P3', label: 'ปานกลาง', color: '#3b82f6' },
+  1: { name: 'P1', label: 'ด่วนมาก', color: '#d6404f' },
+  2: { name: 'P2', label: 'สำคัญ', color: '#ec9632' },
+  3: { name: 'P3', label: 'ปานกลาง', color: '#4b87b5' },
   4: { name: 'P4', label: 'ปกติ', color: '#9aa1ab' },
 };
 export const prio = (t) => t.priority || 4;

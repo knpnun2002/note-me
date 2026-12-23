@@ -2,12 +2,20 @@
 // ไฟล์ในแคชหนึ่งชุดต้องเป็นรุ่นเดียวกันทั้งหมด (ไฟล์เก่าปนใหม่ทำให้หน้าจดพังได้) จึงไม่อัปเดตทีละไฟล์
 // รุ่นใหม่ = โหลดชุดใหม่ทั้งชุดแล้วค่อยสลับ ต้องแก้ CACHE ทุกครั้งที่อัปเดตแอปขึ้นเว็บ
 
-const CACHE = 'noteme-v36';
+const CACHE = 'noteme-v37';
 const SHELL = [
   './',
   'index.html',
   'manifest.webmanifest',
   'css/style.css',
+  'css/theme.css',
+  'css/art/sky-day.svg',
+  'css/art/sky-night.svg',
+  'css/art/cat-day.svg',
+  'css/art/cat-night.svg',
+  'css/art/peek-day.svg',
+  'css/art/peek-night.svg',
+  'css/art/paw.svg',
   'js/app.js',
   'js/config.js',
   'js/utils.js',

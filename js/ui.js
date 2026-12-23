@@ -296,9 +296,9 @@ export function ring(ratio, color = 'var(--accent)', caption = '') {
   </svg>`;
 }
 
-// หัวข้อการ์ดแบบมีไอคอนในกรอบสีน้ำเงิน
-export function secTitle(iconName, title, right = '') {
-  return `<div class="sec-title"><span class="sec-ic">${icon(iconName, 16)}</span><span>${esc(title)}</span>${right ? `<span class="sec-right">${right}</span>` : ''}</div>`;
+// หัวข้อของแต่ละส่วนในหน้า
+export function secTitle(title, right = '') {
+  return `<div class="sec-title"><span>${esc(title)}</span>${right ? `<span class="sec-right">${right}</span>` : ''}</div>`;
 }
 
 // วงแหวนความคืบหน้าที่มีไอคอนตรงกลาง (ใช้กับการ์ดสรุปหน้าหลัก)
