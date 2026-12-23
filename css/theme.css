@@ -25,7 +25,8 @@ body::before {
   height: var(--band);
   background: var(--sky-top) var(--sky) -390px 0 / auto 300px;
 }
-body:has(.main[data-route='home'])::before { background-position: -118px 100%; }
+/* พระจันทร์/ดวงอาทิตย์อยู่ใต้บรรทัดวันที่ ขวาของคำทักทาย (วันพฤหัสบดีชื่อยาวสุด) */
+body:has(.main[data-route='home'])::before { background-position: -104px calc(100% + 28px); }
 body::after {
   content: '';
   position: absolute;
