@@ -192,7 +192,7 @@ function quizSub(ready, total) {
 
 // ---------- สินค้า ----------
 
-const sub = (p) => [p.code, p.look].filter(Boolean).join(' · ') || p.group || 'ยังไม่มีรายละเอียด';
+const sub = (p) => [p.look, p.code].filter(Boolean).join(' · ') || p.group || 'ยังไม่มีรายละเอียด';
 
 const haystack = (p) => {
   const s = W.setOf(p);
@@ -232,6 +232,13 @@ function productList() {
   return [...sets.map(({ s, list }, i) => setRow(s, list, i + 1)), ...loose.map((p, i) => productRow(p, false, sets.length + i + 1))].join('');
 }
 
+// กรอกแล้วกี่ตัว (ของกลุ่มที่เลือกอยู่) เลขหน้าแถวนับชุดเป็นหนึ่ง จึงบอกจำนวนตัวจริงไว้ตรงนี้
+function filledText() {
+  const list = W.products().filter((p) => !group || p.group === group);
+  const n = list.filter(W.isFilled).length;
+  return n === list.length ? `${n} ตัว กรอกครบแล้ว` : `กรอกแล้ว ${n} จาก ${list.length} ตัว`;
+}
+
 function productsTab() {
   const groups = W.groups();
   if (group && !groups.includes(group)) group = '';
@@ -252,6 +259,7 @@ function productsTab() {
       <button class="btn" data-act="new-set">${icon('grid', 18)} ชุดใหม่</button>
       <button class="btn" data-act="import">${icon('upload', 18)} วางจาก Excel</button>
     </div>
+    ${n ? `<div class="row-between list-count"><span>${esc(group || 'ทั้งหมด')}</span><span>${filledText()}</span></div>` : ''}
     <div class="list card" data-products>${productList()}</div>
     <p class="hint center">ชุด = สินค้าที่หน้าตาเหมือนกันแต่ต่างกันนิดหน่อย แตะชุดเพื่อเทียบทุกตัวในชุด</p>
     ${privacyHint}`;

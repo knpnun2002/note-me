@@ -32,16 +32,20 @@ export function programsAct(act, el) {
     mapRole = '';
   } else if (act === 'map-role') mapRole = el.dataset.v;
   else if (act === 'map-all') mapOne = '';
-  else if (act === 'map-one')
+  else if (act === 'map-one') {
+    // เลือกได้เฉพาะโปรแกรม (ฐานข้อมูล ไฟล์ แผนก ยังเห็นเป็นกล่องในภาพของโปรแกรมที่ใช้มัน) ตัวที่มีภาพแล้วอยู่ก่อน
+    const linked = new Set([...edgesOf(W.programs()).values()].flatMap((e) => [e.from, e.to]));
+    const pool = W.programs().filter((p) => W.kindOf(p) === 'program' && p.id !== mapOne);
     pickCard({
-      title: 'ดูแผนผังของตัวไหน',
-      pool: W.programs().filter((p) => p.id !== mapOne && soloMap(p.id)),
+      title: 'ดูแผนผังของโปรแกรมไหน',
+      pool,
+      later: { title: 'ยังไม่มีภาพ', ids: new Set(pool.filter((p) => !linked.has(p.id)).map((p) => p.id)) },
       onPick(id) {
         mapOne = id;
         store.redraw();
       },
     });
-  else return false;
+  } else return false;
   return true;
 }
 
@@ -125,11 +129,11 @@ function mapSection(list) {
   if (mapDept && !depts.some((d) => d.id === mapDept)) mapDept = '';
   const roles = mapDept ? W.rolesOf(mapDept) : [];
   if (mapRole && !roles.includes(mapRole)) mapRole = '';
-  const solo = mapOne ? soloMap(mapOne) : '';
-  if (!solo) mapOne = '';
   const one = mapOne && store.get('programs', mapOne);
+  if (!one) mapOne = '';
+  const solo = one ? soloMap(one.id) : '';
   const focus = mapDept ? new Set(W.programsOf(mapDept, mapRole).map((p) => p.id)) : null;
-  const map = solo || programMap(list, focus);
+  const map = one ? solo || noFlow(`<button class="btn btn-sm" data-act="program" data-id="${one.id}">${icon('edit', 16)} เปิดการ์ดเพื่อเติม</button>`) : programMap(list, focus);
   const dept = mapDept && store.get('programs', mapDept);
   return `<div class="row-between section-label"><span>แผนผังการเชื่อมต่อ</span>${one ? '' : '<button class="link" data-act="map-one">ดูทีละโปรแกรม</button>'}</div>
     ${
@@ -139,7 +143,7 @@ function mapSection(list) {
           ${roles.length ? chips('map-role', [['', 'ทุกตำแหน่ง'], ...roles.map((r) => [r, r])], mapRole) : ''}`
     }
     <div class="card map-card">${map}</div>
-    <p class="hint center">${
+    <p class="hint center" ${one && !solo ? 'hidden' : ''}>${
       one
         ? `เห็นเฉพาะตัวที่เชื่อมกับ ${esc(one.name)} โดยตรง ด้านบนคือที่มา ด้านล่างคือปลายทาง แตะกล่องเพื่อเปิดการ์ด`
         : dept
@@ -286,6 +290,9 @@ function legendOf(nodes, edges, self = null) {
     types.has('step') ? `${types.has('data') ? '<span class="mlg line-data">━ ส่งข้อมูล</span>' : ''}<span class="mlg line-step">┅ ขั้นตอนที่พาไป</span>` : ''
   }</div>`;
 }
+
+// โปรแกรมที่ยังไม่ได้เชื่อมกับอะไร: บอกว่าทำไมไม่มีภาพ พร้อมปุ่มไปเติม
+export const noFlow = (buttons) => `<div class="no-flow"><b>ยังไม่มีภาพ</b><p>ภาพวาดจากช่อง "รับข้อมูลจาก" และ "ส่งข้อมูลไปที่" ตัวนี้ยังไม่ได้ใส่ เติมช่องใดช่องหนึ่งแล้วภาพจะขึ้นเอง</p><div>${buttons}</div></div>`;
 
 // แผนผังของการ์ดใบเดียว: ที่มาอยู่บน ตัวมันอยู่กลาง ปลายทางอยู่ล่าง คืนค่าว่างถ้ายังไม่เชื่อมกับตัวไหน
 // วางแถวละสองกล่อง เส้นวิ่งตรงกลางระหว่างกล่อง เชื่อมกี่ตัวก็พอดีจอมือถือ

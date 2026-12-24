@@ -13,14 +13,14 @@ const has = (text, words) => words.every((w) => text.toLowerCase().includes(w));
 const split = (s) => s.toLowerCase().split(/\s+/).filter(Boolean);
 
 // เลือกการ์ดโปรแกรม skip: id ที่ไม่ให้เลือก  only: เฉพาะชนิดนี้ (การ์ดใหม่ก็เป็นชนิดนี้)  none: ข้อความปุ่มเอาออก (ส่งค่าว่างกลับไป)
-// pool: เลือกจากการ์ดชุดนี้เท่านั้น สร้างใหม่ไม่ได้
-export function pickCard({ title, skip = [], only = '', pool = null, none = '', onPick }) {
+// pool: เลือกจากการ์ดชุดนี้เท่านั้น สร้างใหม่ไม่ได้  later: { title, ids } ตัวที่แยกไปอยู่ท้ายรายการใต้หัวข้อนี้
+export function pickCard({ title, skip = [], only = '', pool = null, later = null, none = '', onPick }) {
   const all = pool || W.programs().filter((o) => !skip.includes(o.id) && (!only || W.kindOf(o) === only || W.usedBy(o.id).length));
   openSheet({
     title,
     guard: false,
     body: `<div class="pick">${finder(pool ? 'ค้นหา' : only === 'person' ? 'ค้นหา หรือพิมพ์ชื่อแผนกใหม่' : 'ค้นหา หรือพิมพ์ชื่อใหม่')}
-      <div data-new></div><div class="list card" data-list></div>
+      <div data-new></div><div class="list card" data-list></div><div data-later></div>
       ${none ? `<button type="button" class="btn emo-remove" data-none>${esc(none)}</button>` : ''}</div>`,
     onMount(sheet, close) {
       const find = sheet.querySelector('[data-find]');
@@ -37,11 +37,14 @@ export function pickCard({ title, skip = [], only = '', pool = null, none = '', 
         const name = find.value.trim();
         const twin = W.findProgram(name);
         const sel = kind || W.guessKind(name);
-        found = all.filter((o) => has(o.name, split(name)));
-        list.hidden = !found.length;
-        list.innerHTML = found
-          .map((o) => `<button type="button" class="row" data-id="${o.id}"><span class="emoji-tile">${esc(W.nodeIcon(o))}</span><span class="row-text"><span class="row-title">${esc(o.name)}</span><span class="row-sub">${esc(o.does || W.KINDS[W.kindOf(o)].name)}</span></span></button>`)
-          .join('');
+        const row = (o) => `<button type="button" class="row" data-id="${o.id}"><span class="emoji-tile">${esc(W.nodeIcon(o))}</span><span class="row-text"><span class="row-title">${esc(o.name)}</span><span class="row-sub">${esc(o.does || W.KINDS[W.kindOf(o)].name)}</span></span></button>`;
+        const match = all.filter((o) => has(o.name, split(name)));
+        const last = match.filter((o) => later?.ids.has(o.id));
+        const first = match.filter((o) => !last.includes(o));
+        found = [...first, ...last];
+        list.hidden = !first.length;
+        list.innerHTML = first.map(row).join('');
+        sheet.querySelector('[data-later]').innerHTML = last.length ? `<h3 class="section-label">${esc(later.title)} <span class="muted">${last.length}</span></h3><div class="list card">${last.map(row).join('')}</div>` : '';
         if (pool) fresh.innerHTML = found.length ? '' : '<p class="hint top">ไม่พบชื่อนี้</p>';
         else if (!name) fresh.innerHTML = all.length ? '' : '<p class="hint top">ยังไม่มีการ์ดให้เลือก พิมพ์ชื่อด้านบนเพื่อสร้างใหม่</p>';
         else if (twin) fresh.innerHTML = skip.includes(twin.id) ? `<p class="hint top">"${esc(twin.name)}" เลือกไม่ได้ เพราะเป็นการ์ดใบนี้เองหรืออยู่ในรายการแล้ว</p>` : '';
@@ -136,7 +139,7 @@ export function pickProducts({ title, skip = [], selected = [], done = 'เส�
         list.innerHTML =
           all
             .filter((o) => has(`${o.name} ${o.code || ''}`, words))
-            .map((o) => `<button type="button" class="row" data-id="${o.id}" aria-pressed="${on.has(o.id)}">${photo(o)}<span class="row-text"><span class="row-title">${esc(o.name)}</span><span class="row-sub">${esc([W.setOf(o) && `อยู่${W.setOf(o).name}`, o.code, o.look].filter(Boolean).join(' · '))}</span></span><span class="tick ${on.has(o.id) ? 'on' : ''}">${icon('check', 16)}</span></button>`)
+            .map((o) => `<button type="button" class="row" data-id="${o.id}" aria-pressed="${on.has(o.id)}">${photo(o)}<span class="row-text"><span class="row-title">${esc(o.name)}</span><span class="row-sub">${esc([W.setOf(o) && `อยู่${W.setOf(o).name}`, o.look, o.code].filter(Boolean).join(' · '))}</span></span><span class="tick ${on.has(o.id) ? 'on' : ''}">${icon('check', 16)}</span></button>`)
             .join('') || '<p class="empty">ไม่พบสินค้า</p>';
         fillPhotos(list);
       };

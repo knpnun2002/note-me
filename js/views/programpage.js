@@ -10,7 +10,7 @@ import { icon, openSheet, confirmBox, toast } from '../ui.js';
 import { openDocPage, touchOnly } from './docpage.js';
 import { copyText } from './notepage.js';
 import { pickCard } from './pickers.js';
-import { soloMap, centerMaps } from './workprograms.js';
+import { soloMap, noFlow, centerMaps } from './workprograms.js';
 import { openProgramPaste } from './programpaste.js';
 import { openStudy, studyBadge } from './programstudy.js';
 
@@ -331,15 +331,17 @@ export function openProgram(id = '') {
       let flow = '';
       function drawFlow() {
         const map = soloMap(rec.id);
-        if (map === flow) return;
-        flow = map;
+        // การ์ดที่กำลังสร้างใหม่ไม่ต้องบอก ช่องที่พิมพ์อยู่จะได้ไม่ขยับ
+        const html = map || (rec.id && !fresh && kind === 'program' ? noFlow('<button class="ps-chip" data-a="add-ins">📥 รับข้อมูลจาก</button><button class="ps-chip" data-a="add-outs">📤 ส่งข้อมูลไปที่</button>') : '');
+        if (html === flow) return;
+        flow = html;
         // แผนผังอยู่เหนือช่องที่กำลังพิมพ์ สูงขึ้นหรือเตี้ยลงแล้วข้อความต้องไม่เลื่อนหนี
         const box = $('[data-flow]');
         const scroll = $('[data-scroll]');
         const above = box.getBoundingClientRect().bottom < scroll.getBoundingClientRect().top + 1;
         const before = box.offsetHeight;
         const top = scroll.scrollTop;
-        box.innerHTML = map && `<section class="ps" data-sec="flow"><h3 class="ps-head"><span>🗺️</span><span>เส้นทางข้อมูล</span></h3><div class="map-card">${map}</div></section>`;
+        box.innerHTML = html && `<section class="ps" ${map ? 'data-sec="flow"' : ''}><h3 class="ps-head"><span>🗺️</span><span>เส้นทางข้อมูล</span></h3>${map ? `<div class="map-card">${map}</div>` : html}</section>`;
         centerMaps(box);
         if (above && before) scroll.scrollTop = top + box.offsetHeight - before;
       }

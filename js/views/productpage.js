@@ -39,11 +39,12 @@ export function openProduct(id = '', seed = {}) {
   openDocPage({
     label: fresh ? 'เพิ่มสินค้า' : rec.name,
     tools: ['bold', 'color', 'emoji', 'head', 'ul', 'todo', 'call', 'ol', 'hr', 'out', 'in'],
+    quiet: true,
     titleHint: 'ชื่อสินค้า',
     above: '<div data-pic></div>',
     inner: `
       <div class="np-meta" data-meta>
-        <label class="np-code"><span>รหัส</span><input data-f="code" maxlength="60" placeholder="ใส่รหัส / SKU" autocapitalize="characters" autocomplete="off" enterkeyhint="done"></label>
+        <label class="np-code"><span>รหัส</span><span class="fit" data-fit><input data-f="code" maxlength="60" placeholder="ใส่รหัส / SKU" autocapitalize="characters" autocomplete="off" enterkeyhint="done"></span></label>
         <span data-chips></span>
         <p class="np-warn" data-twin hidden></p>
       </div>
@@ -117,12 +118,46 @@ export function openProduct(id = '', seed = {}) {
       // ---------- วาด ----------
 
       function drawPic() {
-        const input = '<input type="file" accept="image/*" hidden data-file>';
         $('[data-pic]').innerHTML = imageId
-          ? `<div class="pp-pic">${photo(rec, 'photo-full')}<div class="pp-pic-btns"><label class="btn btn-sm">${icon('camera', 16)} เปลี่ยนรูป${input}</label><button class="btn btn-sm" data-a="nopic">เอารูปออก</button></div></div>`
-          : `<label class="pp-nopic">${icon('camera', 22)}<span>ใส่รูปสินค้า</span>${input}</label>`;
+          ? `<div class="pp-pic">${photo(rec, 'photo-full')}<button class="icon-btn" data-a="photo" aria-label="เปลี่ยนหรือเอารูปออก">${icon('camera')}</button></div>`
+          : `<label class="pp-nopic">${icon('camera', 22)}<span>ใส่รูปสินค้า</span><input type="file" accept="image/*" hidden data-file></label>`;
         fillPhotos($('[data-pic]'));
       }
+      async function usePhoto(file) {
+        const kept = file && (await keepPhoto(file));
+        if (!kept || !page.isConnected) return;
+        imageId = kept;
+        save();
+        drawPic();
+      }
+      function photoMenu() {
+        openSheet({
+          title: 'รูปสินค้า',
+          body: `<div class="menu-list"><button data-m="change">${icon('camera')} เปลี่ยนรูป</button>
+            <button data-m="drop" class="danger">${icon('trash')} เอารูปออก</button></div>
+            <input type="file" accept="image/*" hidden data-file>`,
+          onMount(sheet, close) {
+            const input = sheet.querySelector('[data-file]');
+            input.onchange = () => {
+              const file = input.files[0];
+              close();
+              usePhoto(file);
+            };
+            sheet.querySelector('.menu-list').onclick = (e) => {
+              const m = e.target.closest('[data-m]')?.dataset.m;
+              if (m === 'change') input.click();
+              else if (m === 'drop') {
+                close();
+                imageId = '';
+                save();
+                drawPic();
+              }
+            };
+          },
+        });
+      }
+      // ช่องรหัสกว้างเท่าข้อความ ท้ายรหัส (เช่น สี) จะได้ไม่หลุดจอ
+      const fitCode = () => ($('[data-fit]').dataset.fit = f.code.value || f.code.placeholder);
       function drawMeta() {
         const s = set();
         $('[data-chips]').innerHTML = `
@@ -136,7 +171,7 @@ export function openProduct(id = '', seed = {}) {
         $('[data-setname]').textContent = `ต่างจากตัวอื่นใน "${s.name}" ตรงไหน`;
         $('[data-values]').innerHTML = s.fields.map((x) => `<label><span>${esc(x.name)}</span><input data-fid="${x.id}" value="${esc(setValue(x))}" maxlength="80" placeholder="—"></label>`).join('');
       }
-      const row = (o) => `<button class="row" data-a="visit" data-id="${o.id}">${photo(o)}<span class="row-text"><span class="row-title">${esc(o.name)}</span><span class="row-sub">${esc([o.code, o.look].filter(Boolean).join(' · '))}</span></span>${icon('right', 18)}</button>`;
+      const row = (o) => `<button class="row" data-a="visit" data-id="${o.id}">${photo(o)}<span class="row-text"><span class="row-title">${esc(o.name)}</span><span class="row-sub">${esc([o.look, o.code].filter(Boolean).join(' · '))}</span></span>${icon('right', 18)}</button>`;
       const mates = () => (setId ? W.members(setId).filter((o) => o.id !== rec.id) : []);
       const near = () => similar.map((x) => store.get('products', x)).filter(Boolean);
 
@@ -185,8 +220,10 @@ export function openProduct(id = '', seed = {}) {
       // ---------- พิมพ์ในช่องธรรมดา ----------
 
       page.addEventListener('input', (e) => {
-        if (e.target === f.code) drawTwin();
-        else if (e.target.dataset.fid) values[e.target.dataset.fid] = e.target.value;
+        if (e.target === f.code) {
+          fitCode();
+          drawTwin();
+        } else if (e.target.dataset.fid) values[e.target.dataset.fid] = e.target.value;
         else if (e.target.dataset.own) own = W.withOwn(own, W.ownFields().find((x) => x.id === e.target.dataset.own)?.name, e.target.value);
       });
       page.addEventListener('keydown', (e) => {
@@ -209,16 +246,12 @@ export function openProduct(id = '', seed = {}) {
           caretEnd(el === f.look ? title : f.look);
         }
       });
-      page.addEventListener('change', async (e) => {
+      page.addEventListener('change', (e) => {
         if (e.target.dataset.tag) return addTags(e.target.dataset.tag);
         if (!e.target.matches('[data-file]')) return;
         const file = e.target.files[0];
         e.target.value = '';
-        const kept = file && (await keepPhoto(file));
-        if (!kept || !page.isConnected) return;
-        imageId = kept;
-        save();
-        drawPic();
+        usePhoto(file);
       });
 
       function moreMenu() {
@@ -285,6 +318,7 @@ export function openProduct(id = '', seed = {}) {
           rec = (rec.id && store.get('products', rec.id)) || rec;
           title.value = W.typedName(rec);
           for (const k of FIELDS) f[k].value = rec[k] || '';
+          fitCode();
           group = rec.group || '';
           setId = W.setOf(rec) ? rec.setId : '';
           values = { ...(rec.values || {}) };
@@ -318,11 +352,8 @@ export function openProduct(id = '', seed = {}) {
             opened.add(k);
             drawTags(k);
             save();
-          } else if (a === 'nopic') {
-            imageId = '';
-            save();
-            drawPic();
-          } else if (a === 'group')
+          } else if (a === 'photo') photoMenu();
+          else if (a === 'group')
             pickWord({
               title: 'อยู่ในกลุ่มไหน',
               placeholder: 'ค้นหา หรือพิมพ์กลุ่มใหม่',
