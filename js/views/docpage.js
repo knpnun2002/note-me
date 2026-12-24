@@ -34,6 +34,7 @@ export function swatches(kind, sel = '') {
     .join('')}</div>`;
 }
 
+// quiet: แถบเครื่องมือขึ้นเฉพาะตอนกำลังเขียน (หน้าที่เปิดมาอ่านเป็นส่วนใหญ่)
 // tools: ชื่อปุ่มในแถบ  inner: ส่วนที่อยู่ใต้ชื่อเรื่อง  above: ส่วนที่อยู่เหนือชื่อเรื่อง  cls: คลาสของเนื้อหา
 // setup(kit) คืน {
 //   id()        id ในคลัง ('' = ยังไม่ได้สร้าง)
@@ -44,8 +45,9 @@ export function swatches(kind, sel = '') {
 //   click(a, el, e)  ปุ่ม data-a อื่นๆ  · tool(k) ปุ่มในแถบที่หน้านี้จัดการเอง (คืน true)
 //   ready()     เปิดหน้าเสร็จแล้ว (วางเคอร์เซอร์)
 //   afterTitle() กด Enter ที่ชื่อเรื่อง  · end() ตอนปิดหน้า
+//   show()      ช่องเขียนหลักกำลังจะถูกใช้ ถ้าพับอยู่ให้กางก่อน
 // }
-export function openDocPage({ label, tools, titleHint, titleMax = 120, above = '', cls = '', inner, setup }) {
+export function openDocPage({ label, tools, titleHint, titleMax = 120, above = '', cls = '', quiet = false, inner, setup }) {
   let finish = () => {};
   openPage({
     label,
@@ -70,7 +72,7 @@ export function openDocPage({ label, tools, titleHint, titleMax = 120, above = '
       </div>`,
     onMount(page, back) {
       try {
-        finish = build(page, back, setup);
+        finish = build(page, back, setup, quiet);
       } catch (e) {
         // หน้าที่เปิดไม่สมบูรณ์จะไม่บันทึกสิ่งที่พิมพ์ ปิดไปเลยดีกว่าปล่อยให้พิมพ์ทิ้ง
         console.error(e);
@@ -85,7 +87,7 @@ export function openDocPage({ label, tools, titleHint, titleMax = 120, above = '
   });
 }
 
-function build(page, back, setup) {
+function build(page, back, setup, quiet) {
   const $ = (s) => page.querySelector(s);
   const title = $('[data-title]');
   const panel = $('[data-panel]');
@@ -168,6 +170,27 @@ function build(page, back, setup) {
   // ---------- แถบเครื่องมือ ----------
 
   const target = () => doc || main;
+
+  // กำลังเขียนอยู่ = แถบขึ้น เลิกเขียนแล้วซ่อน ให้เหลือที่อ่านเต็มจอ
+  let resting = 0;
+  function writing(on) {
+    clearTimeout(resting);
+    if (!quiet || page.classList.contains('reading') !== on) return;
+    const box = $('.np-scroll');
+    const top = box.getBoundingClientRect().top;
+    page.classList.toggle('reading', !on);
+    // จอกว้างแถบอยู่ด้านบน บรรทัดที่เพิ่งแตะต้องอยู่ที่เดิม
+    box.scrollTop += box.getBoundingClientRect().top - top;
+    if (on) setTimeout(() => page.isConnected && target().reveal(), 250);
+  }
+  // รอสักครู่ก่อนซ่อน ปุ่มที่กำลังกดจะได้ไม่เลื่อนหนีนิ้ว
+  function rest() {
+    clearTimeout(resting);
+    resting = setTimeout(() => {
+      const el = document.activeElement;
+      if (page.isConnected && !open && !(page.contains(el) && (editors.some((x) => x.root === el) || el.matches(FIELD)))) writing(false);
+    }, 250);
+  }
   // ย้อนกลับ / ทำซ้ำ: ช่องที่อยู่ตอนนี้ก่อน ถ้าไม่มีอะไรให้ย้อน ใช้ช่องที่เพิ่งแก้
   const history = (k) => [target(), edited].find((ed) => ed?.state()[k]) || null;
   let shown = '';
@@ -218,6 +241,7 @@ function build(page, back, setup) {
       panel.innerHTML = '';
       mountEmoji(panel, putEmoji);
     } else panel.innerHTML = '';
+    if (!open) rest();
     drawTools();
     target().reveal();
   }
@@ -281,6 +305,7 @@ function build(page, back, setup) {
       go();
     },
   };
+  page.classList.toggle('reading', quiet);
   hooks = setup(kit);
   hooks.load();
   kit.rebase();
@@ -335,9 +360,11 @@ function build(page, back, setup) {
       field = null;
     } else if (e.target.matches(FIELD) && !e.target.closest('.np-tools')) field = e.target;
     else return;
+    writing(true);
     if (touchOnly && open === 'emoji') togglePanel('emoji');
     drawTools();
   });
+  page.addEventListener('focusout', rest);
   page.addEventListener('fit', () => target().reveal());
 
   // กดปุ่มแล้วเคอร์เซอร์และคีย์บอร์ดต้องไม่หาย
@@ -364,12 +391,15 @@ function build(page, back, setup) {
       if (hooks.tool?.(tool)) return;
       // อยู่ในช่องพิมพ์ธรรมดาแล้วกดรูปแบบ: ไปเริ่มที่ช่องเขียนหลัก
       const ed = field ? main : target();
+      if (ed === main) hooks.show?.();
       return ed.cmd(tool);
     }
     const el = e.target.closest('[data-a]');
     if (!el) {
       // แตะที่ว่างใต้เนื้อหา = พิมพ์ต่อ
-      if (e.target.matches('.np-scroll, .np-inner, .np-starter')) main.focusEnd();
+      if (!e.target.matches('.np-scroll, .np-inner, .np-starter')) return;
+      hooks.show?.();
+      main.focusEnd();
       return;
     }
     const a = el.dataset.a;
@@ -383,6 +413,7 @@ function build(page, back, setup) {
   hooks.ready?.();
 
   return () => {
+    clearTimeout(resting);
     unsubscribe();
     removeEventListener('layerclose', afterLayer);
     save();

@@ -6,6 +6,7 @@
 //
 // steps: true = รายการขั้นตอน ทุกบรรทัดเป็นข้อที่นับเลขเอง (วิธีใช้โปรแกรม)
 //   ข้อที่พาไปการ์ดอื่นมี data-to = id ปลายทาง ป้ายชื่อท้ายข้อวาดด้วย CSS จาก data-go จึงไม่กวนเคอร์เซอร์
+// foldHeads: n = หัวข้อย่อยพับได้ และพับไว้ก่อนถ้ามีตั้งแต่ n หัวข้อ (data-shut อยู่บนจอเท่านั้น ไม่เก็บในเนื้อหา)
 
 import * as B from './blocks.js';
 import { esc } from './utils.js';
@@ -57,12 +58,13 @@ function readSegs(el) {
 
 // qa: ใช้บล็อกถาม-ตอบได้ไหม  hint(ลำดับ, จำนวน): ข้อความจางในบรรทัดว่าง  goLabel(id): ชื่อการ์ดปลายทางของข้อ ('' = ไม่มีแล้ว)
 // onBottom: ออกทางด้านล่าง (ลูกศรลงที่บรรทัดสุดท้าย หรือ Enter บนข้อว่าง)  onGo(id): แตะป้ายท้ายข้อ
-export function mountEditor(root, { onChange = () => {}, onSelect = () => {}, onBox = () => {}, onTop = () => {}, onTool = () => {}, onBottom = null, onGo = () => {}, steps = false, qa = true, hint = null, goLabel = () => '' } = {}) {
+export function mountEditor(root, { onChange = () => {}, onSelect = () => {}, onBox = () => {}, onTop = () => {}, onTool = () => {}, onBottom = null, onGo = () => {}, steps = false, qa = true, foldHeads = 0, hint = null, goLabel = () => '' } = {}) {
   const BASE = steps ? 'ol' : 'p';
   const items = MENU.filter(([t]) => (steps ? IN_STEPS.includes(t) : t !== 'go' && (qa || t !== 'q')));
   root.contentEditable = 'true';
   root.setAttribute('role', 'textbox');
   root.setAttribute('aria-multiline', 'true');
+  root.classList.toggle('folds', !!foldHeads);
 
   let saved = null; // ช่วงที่เลือกล่าสุด ใช้ตอนกดปุ่มแล้วเคอร์เซอร์หลุดจากช่อง
   let composing = false;
@@ -77,6 +79,8 @@ export function mountEditor(root, { onChange = () => {}, onSelect = () => {}, on
   let nextInk = null; // สีของตัวที่จะพิมพ์ต่อ ใช้ตอนเลือก "ปกติ" ท้ายข้อความสี
 
   const kids = () => [...root.children];
+  const isHead = (el) => el.dataset.t === 'h1' || el.dataset.t === 'h2';
+  const isSub = (el) => el.dataset.t === 'h2';
   const at = (i) => root.children[i];
   const indexOf = (el) => Array.prototype.indexOf.call(root.children, el);
   const write = (el, segs) => (el.innerHTML = B.segsHtml(segs) || '<br>');
@@ -154,12 +158,31 @@ export function mountEditor(root, { onChange = () => {}, onSelect = () => {}, on
 
   function place(s, focus = true) {
     saved = s;
+    unfold(at(s.a[0]));
+    unfold(at(s.z[0]));
     if (focus && document.activeElement !== root) root.focus({ preventScroll: true });
     if (document.activeElement !== root) return;
     const [an, ao] = point(s.a);
     const [zn, zo] = same(s) ? [an, ao] : point(s.z);
     getSelection().setBaseAndExtent(an, ao, zn, zo);
     reveal();
+  }
+
+  // บรรทัดที่พับอยู่ใต้หัวข้อย่อย: กางหัวข้อนั้นก่อน เคอร์เซอร์อยู่ในที่มองไม่เห็นไม่ได้
+  function unfold(el) {
+    if (!foldHeads || !el?.classList.contains('fold')) return;
+    let h = el;
+    while (h && !isHead(h)) h = h.previousElementSibling;
+    if (!h?.dataset.shut) return;
+    delete h.dataset.shut;
+    refresh();
+  }
+  // ช่วงที่เลือกคร่อมเนื้อหาที่พับอยู่: กางให้เห็นก่อน คืน true = ยังไม่ต้องลบ
+  function showHidden(s) {
+    const hidden = foldHeads ? kids().slice(s.a[0], s.z[0] + 1).filter((el) => el.classList.contains('fold')) : [];
+    hidden.forEach(unfold);
+    if (hidden.length) place(s);
+    return !!hidden.length;
   }
 
   // เลื่อนให้เห็นบรรทัดที่กำลังพิมพ์
@@ -172,7 +195,11 @@ export function mountEditor(root, { onChange = () => {}, onSelect = () => {}, on
     if (!r) return;
     const v = box.getBoundingClientRect();
     if (r.bottom > v.bottom - 16) box.scrollTop += r.bottom - v.bottom + 32;
-    else if (r.top < v.top + 8) box.scrollTop -= v.top - r.top + 24;
+    else {
+      // แถบสารบัญที่ติดอยู่บนสุดบังบรรทัดได้
+      const top = v.top + (box.querySelector('[data-lid]')?.offsetHeight || 0);
+      if (r.top < top + 8) box.scrollTop -= top - r.top + 24;
+    }
   }
 
   // ---------- จัดโครงให้ถูกต้องเสมอ ----------
@@ -225,11 +252,13 @@ export function mountEditor(root, { onChange = () => {}, onSelect = () => {}, on
     });
     const nums = B.numbers(rows);
     let fold = false;
+    let shut = false;
     els.forEach((el, k) => {
       const t = el.dataset.t;
       if (t === 'ol') el.dataset.n = nums[k];
       if (t === 'q') fold = !el.dataset.open;
-      el.classList.toggle('fold', t === 'a' && fold);
+      if (isHead(el)) shut = !!el.dataset.shut;
+      el.classList.toggle('fold', (t === 'a' && fold) || (shut && !isHead(el)));
       if (t === 'hr') return;
       const blank = !el.textContent;
       if (blank && !composing && !el.querySelector('br')) el.innerHTML = '<br>';
@@ -260,10 +289,16 @@ export function mountEditor(root, { onChange = () => {}, onSelect = () => {}, on
     notify();
   }
 
-  function render(list) {
+  // auto: หัวข้อย่อยที่ยังไม่เคยแสดง พับไว้ก่อนไหม หัวข้อที่แสดงอยู่แล้วคงไว้อย่างเดิม
+  function render(list, auto = false) {
     const nums = B.numbers(list);
+    const was = new Map(foldHeads ? kids().filter(isSub).map((el) => [el.textContent, !!el.dataset.shut]) : []);
     root.innerHTML = list.map((b, k) => B.blockHtml(b, nums[k])).join('');
     if (steps) list.forEach((b, k) => setGo(at(k), b.to));
+    if (foldHeads) {
+      const heads = kids().filter(isSub);
+      for (const el of heads) if (was.get(el.textContent) ?? (auto && heads.length >= foldHeads)) el.dataset.shut = '1';
+    }
     refresh();
   }
 
@@ -427,6 +462,7 @@ export function mountEditor(root, { onChange = () => {}, onSelect = () => {}, on
     const el = at(a[0]);
     const next = el.nextElementSibling;
     if (!next) return;
+    if (next.classList.contains('fold') && foldHeads) return unfold(next);
     if (next.dataset.t !== 'hr') {
       if (el.dataset.t === 'q' || next.dataset.t === 'q') return;
       write(el, [...readSegs(el), ...readSegs(next)]);
@@ -631,10 +667,16 @@ export function mountEditor(root, { onChange = () => {}, onSelect = () => {}, on
   }
 
   root.addEventListener('copy', onCopy);
-  root.addEventListener('cut', onCopy);
+  root.addEventListener('cut', (e) => {
+    const s = live();
+    if (s && showHidden(s)) return e.preventDefault();
+    onCopy(e);
+  });
   root.addEventListener('paste', (e) => {
     e.preventDefault();
     closeMenu();
+    const over = live();
+    if (over && showHidden(over)) return;
     const d = e.clipboardData;
     const own = d.getData('text/x-noteme');
     if (own) return insertBlocks(JSON.parse(own));
@@ -672,6 +714,7 @@ export function mountEditor(root, { onChange = () => {}, onSelect = () => {}, on
     if (!s) return;
     const el = at(s.a[0]);
     const many = s.a[0] !== s.z[0];
+    if (many && showHidden(s)) return e.preventDefault();
     if (type === 'insertParagraph' || type === 'insertLineBreak') {
       e.preventDefault();
       enter();
@@ -801,7 +844,7 @@ export function mountEditor(root, { onChange = () => {}, onSelect = () => {}, on
         onTop();
       }
     }
-    if (e.key === 'ArrowDown' && onBottom && s.a[0] === root.children.length - 1 && same(s)) {
+    if (e.key === 'ArrowDown' && onBottom && same(s) && !kids().slice(s.a[0] + 1).some((x) => !x.classList.contains('fold'))) {
       const r = getSelection().getRangeAt(0).getClientRects()[0];
       const text = document.createRange();
       text.selectNodeContents(el);
@@ -875,6 +918,13 @@ export function mountEditor(root, { onChange = () => {}, onSelect = () => {}, on
       if (el.dataset.open) delete el.dataset.open;
       else el.dataset.open = '1';
       refresh();
+    } else if (foldHeads && isSub(el)) {
+      if (el.dataset.shut) delete el.dataset.shut;
+      else el.dataset.shut = '1';
+      refresh();
+      // เคอร์เซอร์อยู่ในส่วนที่เพิ่งพับ ย้ายมาไว้ท้ายชื่อหัวข้อ
+      const s = live();
+      if (s && at(s.a[0]).classList.contains('fold')) place({ a: [indexOf(el), len(el)], z: [indexOf(el), len(el)] });
     } else if (el.dataset.t === 'call') {
       while (!el.classList.contains('box-first')) el = el.previousElementSibling;
       onBox(readBlock(el), (style) => paintBox(el, style));
@@ -907,6 +957,8 @@ export function mountEditor(root, { onChange = () => {}, onSelect = () => {}, on
   const gutter = (target, x, y) => {
     const el = target.closest?.('.b');
     if (el?.dataset.go) return onPill(el, x, y) ? el : null;
+    // หัวข้อที่พับอยู่แตะตรงไหนก็กาง กางแล้วแตะลูกศรเพื่อพับ แตะชื่อเพื่อแก้
+    if (foldHeads && el && isSub(el)) return el.dataset.shut || x - el.getBoundingClientRect().left < 34 ? el : null;
     if (!el || !['todo', 'q', 'call'].includes(el.dataset.t)) return null;
     const r = el.getBoundingClientRect();
     if (el.dataset.t === 'call' && (!el.classList.contains('box-first') || y - r.top > 44)) return null;
@@ -1002,7 +1054,7 @@ export function mountEditor(root, { onChange = () => {}, onSelect = () => {}, on
     // เปิดโน้ต (keep: ข้อมูลใหม่มาจากอีกเครื่อง คงตำแหน่งเคอร์เซอร์ไว้) note = { body, cards } หรือรายการบล็อก
     set(note, { keep = false } = {}) {
       const s = keep ? live() : null;
-      render(Array.isArray(note) ? note : B.fromNote(note));
+      render(Array.isArray(note) ? note : B.fromNote(note), true);
       undo = [];
       redo = [];
       lastKind = '';

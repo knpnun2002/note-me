@@ -15,13 +15,20 @@ import { pickWord } from './pickers.js';
 import { openProduct } from './productpage.js';
 import { openProgram } from './programpage.js';
 import { openProgramPaste, copyProgramPrompt } from './programpaste.js';
-import { programsTab, programsAct, centerMaps, factRows, privacyHint } from './workprograms.js';
+import { studySection, studyClick, mountSay } from './programstudy.js';
+import { programsTab, programsAct, mountPrograms, centerMaps, factRows, privacyHint } from './workprograms.js';
 
 let tab = 'today';
 let query = '';
 let group = '';
 
 const TABS = { today: 'วันนี้', products: 'สินค้า', programs: 'โปรแกรม' };
+
+// มาจากหน้าอื่น เปิดที่แท็บนี้เลย
+export function openWorkTab(name) {
+  tab = name;
+  location.hash = '#/work';
+}
 
 // ---------- รูปชุด ----------
 
@@ -80,6 +87,8 @@ export function render(root) {
     <button class="fab" data-act="add" aria-label="เพิ่ม">${icon('plus', 26)}</button>`;
   fillPhotos(root);
   centerMaps(root);
+  mountPrograms(root);
+  mountSay(root);
 
   const search = root.querySelector('[data-search]');
   if (search)
@@ -95,6 +104,7 @@ export function render(root) {
       tab = t.dataset.tab;
       return render(root);
     }
+    if (studyClick(e)) return;
     const el = e.target.closest('[data-act]');
     if (!el) return;
     const id = el.closest('[data-id]')?.dataset.id;
@@ -163,6 +173,7 @@ function todayTab() {
       }
     </div>
     <p class="hint center">งานในหน้านี้เป็นกิจวัตรด้วย ติ๊กที่ไหนก็อัปเดตทั้งสองหน้า</p>
+    ${studySection()}
     <h3 class="section-label">จำสินค้า</h3>
     <button class="card pad review-card ${products.length > 1 ? 'has-due' : ''}" data-act="quiz" ${products.length > 1 ? '' : 'disabled'}>
       <span class="emoji-tile">📦</span>

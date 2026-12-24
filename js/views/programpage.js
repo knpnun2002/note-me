@@ -12,6 +12,7 @@ import { copyText } from './notepage.js';
 import { pickCard } from './pickers.js';
 import { soloMap, centerMaps } from './workprograms.js';
 import { openProgramPaste } from './programpaste.js';
+import { openStudy, studyBadge } from './programstudy.js';
 
 // ชื่อหัวข้อและคำใบ้ เปลี่ยนตามชนิดของการ์ด
 const LABELS = {
@@ -44,6 +45,13 @@ const WRITE = {
   asks: 'เช่น แผนกไหนเป็นคนกดยืนยัน',
   issues: 'เช่น เปิดไม่ขึ้นตอนเช้า ให้ปิดแล้วเปิดใหม่',
 };
+// ชื่อสั้นๆ ในแถบสารบัญ (ที่เหลือใช้ชื่อเต็ม)
+const SHORT = { flow: ['🗺️', 'เส้นทาง'], users: ['👥', 'ใครใช้'], steps: ['📋', 'วิธีใช้'], data: ['🗄️', 'ตาราง'], ins: ['📥', 'รับจาก'], outs: ['📤', 'ส่งไป'], asks: ['❓', 'ต้องถาม'], issues: ['⚠️', 'ปัญหา'], note: ['📝', 'จดเพิ่ม'] };
+// หัวข้อที่พับได้ และกลุ่มที่พับไว้ให้ก่อนเมื่อเนื้อหายาว (ส่วนที่ต้องอ่านก่อนเปิดไว้เสมอ)
+const FOLD = ['about', 'users', 'steps', 'calc', 'data', 'ins', 'outs', 'asks', 'issues', 'note'];
+const LONG = { calc: 600, data: 600, asks: 600, issues: 600, note: 600, ins: 3, outs: 3 };
+// พับหรือกางเองไว้อย่างไร จำไว้จนกว่าจะปิดแอป { id การ์ด: { หัวข้อ: true = พับ } }
+const folds = new Map();
 // การ์ดคน / แผนก ไม่มีหัวข้อพวกนี้
 const NOT_PERSON = ['users', 'calc', 'data'];
 
@@ -65,7 +73,8 @@ export function openProgram(id = '') {
   let users = [];
   let seen = '';
 
-  const head = (k) => `<h3 class="ps-head"><span>${SECTIONS[k][0]}</span><span data-label="${k}"></span></h3>`;
+  const headIn = (k, emoji, name) => `<h3 class="ps-head"><button class="ps-fold" data-a="fold" data-k="${k}" aria-expanded="true"><span>${emoji}</span><span ${name ? '' : `data-label="${k}"`}>${name}</span><small data-count="${k}"></small>${icon('down', 18)}</button></h3>`;
+  const head = (k) => (FOLD.includes(k) ? headIn(k, SECTIONS[k][0], '') : `<h3 class="ps-head"><span>${SECTIONS[k][0]}</span><span data-label="${k}"></span></h3>`);
   const docSection = (k, cls = '') => `<section class="ps" data-sec="${k}" hidden>${head(k)}<div class="doc ${cls}" data-write="${k}" aria-label="${SECTIONS[k][1]('program')}"></div></section>`;
   const relSection = (k, add) => `<section class="ps" data-sec="${k}" hidden>${head(k)}<div data-rel="${k}"></div><button class="ps-add" data-a="add-${k}">${icon('plus', 16)} ${add}</button></section>`;
 
@@ -76,10 +85,12 @@ export function openProgram(id = '') {
     titleMax: 60,
     above: '<div data-icon></div>',
     cls: 'prog',
+    quiet: true,
     inner: `
       <div data-twin></div>
       <textarea class="np-line" data-f="does" rows="1" aria-label="ใช้ทำอะไร" enterkeyhint="next"></textarea>
       <div class="np-meta" data-meta></div>
+      <nav class="ps-toc" data-toc data-lid aria-label="สารบัญ" hidden></nav>
       <div data-flow></div>
       ${docSection('about')}${relSection('users', 'เพิ่มแผนก')}
       <section class="ps" data-sec="where" hidden>${head('where')}<textarea class="np-line" data-f="where" rows="1" aria-label="อยู่ที่ไหน" enterkeyhint="next"></textarea></section>
@@ -88,7 +99,7 @@ export function openProgram(id = '') {
       ${relSection('ins', 'เพิ่มที่มาข้อมูล')}${relSection('outs', 'เพิ่มปลายทาง')}
       ${docSection('asks')}${docSection('issues')}
       <div class="ps-more" data-more></div>
-      <section class="ps ps-note" data-sec="note"><div class="doc" data-doc aria-label="จดเพิ่มเติม"></div></section>
+      <section class="ps ps-note" data-sec="note">${headIn('note', '📝', 'จดเพิ่มเติม')}<div class="doc" data-doc aria-label="จดเพิ่มเติม"></div></section>
       <div data-refs></div>
       <div data-starter></div>
       <datalist id="role-names">${W.allRoles().map((r) => `<option value="${esc(r)}">`).join('')}</datalist>`,
@@ -115,6 +126,7 @@ export function openProgram(id = '') {
           k,
           kit.editor($(`[data-write="${k}"]`), {
             qa: false,
+            foldHeads: k === 'calc' || k === 'data' ? 3 : 0,
             hint: () => WRITE[k],
             onTop: () => beside(k, -1),
             onBottom: () => beside(k, 1),
@@ -135,7 +147,7 @@ export function openProgram(id = '') {
       // ช่องเขียนถัดไป (1) หรือก่อนหน้า (-1) ที่แสดงอยู่ ตามลำดับบนหน้า
       const order = ['does', 'about', 'where', 'steps', 'calc', 'data', 'asks', 'issues', 'note'];
       function beside(k, step) {
-        const open = order.filter((x) => x === 'does' || x === k || !sec(x).hidden);
+        const open = order.filter((x) => x === 'does' || x === k || (!sec(x).hidden && !shut.has(x)));
         const to = open[open.indexOf(k) + step];
         if (!to) return;
         if (to === 'does' || to === 'where') return caretEnd(to === 'does' ? does : where);
@@ -161,7 +173,7 @@ export function openProgram(id = '') {
 
       // ---------- วาด ----------
 
-      const has = { where: () => !!where.value.trim(), steps: () => true, ...Object.fromEntries(Object.keys(WRITE).map((k) => [k, () => !docs[k].isEmpty()])), ins: () => !!ins.length, outs: () => !!outs.length, users: () => !!users.length };
+      const has = { note: () => !note.isEmpty(), where: () => !!where.value.trim(), steps: () => true, ...Object.fromEntries(Object.keys(WRITE).map((k) => [k, () => !docs[k].isEmpty()])), ins: () => !!ins.length, outs: () => !!outs.length, users: () => !!users.length };
 
       function drawHead() {
         $('[data-icon]').innerHTML = `<button class="np-icon" data-a="icon" aria-label="เปลี่ยนไอคอน">${esc(emoji)}</button>`;
@@ -169,6 +181,7 @@ export function openProgram(id = '') {
           <button class="np-subject" data-a="kind" style="--c:var(--accent)" aria-label="เปลี่ยนชนิด">${W.KINDS[kind].icon} ${W.KINDS[kind].name}${icon('down', 14)}</button>
           <button class="np-subject toggle ${mine ? 'on' : ''}" data-a="mine" aria-pressed="${mine}">${mine ? icon('check', 14) : ''}ฉันทำ / ดูแลเอง</button>
           ${kind === 'person' ? '' : `<button class="np-subject add" data-a="paste">${icon('paste', 14)} วางสรุปจาก AI</button>`}
+          ${studyBadge(rec)}
           ${rec.stub ? `<div class="notice soft">${icon('edit')}<span>การ์ดนี้ยังว่างอยู่ สร้างไว้ตอนเชื่อมต่อ แตะแล้วเขียนได้เลย</span></div>` : ''}`;
         does.placeholder = LABELS[kind].does;
         where.placeholder = LABELS[kind].where[1];
@@ -184,6 +197,101 @@ export function openProgram(id = '') {
           if (!show && !off) rest.push(k);
         }
         $('[data-more]').innerHTML = rest.length ? `<span>เพิ่มเมื่ออยากเพิ่ม</span>${rest.map((k) => `<button class="ps-chip" data-a="open" data-k="${k}">${SECTIONS[k][0]} ${SECTIONS[k][1](kind)}</button>`).join('')}` : '';
+      }
+
+      // ---------- พับหัวข้อ และสารบัญ ----------
+
+      const shut = new Set();
+      const settled = new Set(); // หัวข้อที่ตัดสินแล้วว่าพับหรือกาง จะไม่พับใส่หน้าตอนกำลังเขียน
+
+      const many = (k) => ({ ins, outs, users })[k]?.length ?? 0;
+      function countOf(k) {
+        const lines = (re) => (rec[k] || '').match(re)?.length || 0;
+        if (k === 'users') return many(k) ? `${many(k)} แผนก` : '';
+        if (k === 'ins' || k === 'outs') return many(k) ? `${many(k)} ที่` : '';
+        if (k === 'steps') return steps.isEmpty() ? '' : `${W.stepsOf(rec).length} ข้อ`;
+        if (k === 'calc' || k === 'data') return lines(/^## /gm) ? `${lines(/^## /gm)} หัวข้อ` : '';
+        if (k !== 'asks' || !lines(/^\s*- \[[ x]\]/gim)) return '';
+        return lines(/^\s*- \[ \]/gm) ? `เหลือ ${lines(/^\s*- \[ \]/gm)} ข้อ` : 'ถามครบแล้ว';
+      }
+
+      function drawFolds() {
+        for (const k of FOLD) {
+          const s = sec(k);
+          s.classList.toggle('shut', shut.has(k));
+          s.querySelector('.ps-fold').setAttribute('aria-expanded', !shut.has(k));
+          s.querySelector('[data-count]').textContent = countOf(k);
+        }
+        sec('note').classList.toggle('bare', !has.note() && !shut.has('note'));
+        drawToc();
+      }
+
+      // เนื้อหาเพิ่งมาถึง (เปิดการ์ด หรือวางสรุปจาก AI): ยาวเกินก็พับไว้ก่อน
+      function settleFolds() {
+        const mine = folds.get(rec.id) || {};
+        for (const k of FOLD) {
+          if (settled.has(k) || !has[k]()) continue;
+          settled.add(k);
+          const long = k in LONG && (many(k) || (k === 'note' ? rec.body : rec[k])?.length || 0) > LONG[k];
+          if (mine[k] ?? long) shut.add(k);
+        }
+        drawFolds();
+      }
+
+      function setFold(k, on) {
+        if (shut.has(k) === on) return;
+        shut[on ? 'add' : 'delete'](k);
+        settled.add(k);
+        if (rec.id) folds.set(rec.id, { ...folds.get(rec.id), [k]: on });
+        drawFolds();
+      }
+
+      let toc = '';
+      let here = '';
+      const tocItems = () => ['flow', ...Object.keys(SECTIONS), 'note'].filter((k) => (k === 'flow' ? !!sec(k) : !sec(k).hidden && (k === 'steps' ? !steps.isEmpty() : has[k]())));
+      function drawToc() {
+        const items = tocItems();
+        const html = items.length < 4 ? '' : items.map((k) => `<button data-a="jump" data-k="${k}">${(SHORT[k] || [SECTIONS[k][0], SECTIONS[k][1](kind)]).join(' ')}</button>`).join('');
+        if (html === toc) return;
+        toc = html;
+        const bar = $('[data-toc]');
+        bar.innerHTML = html;
+        bar.hidden = !html;
+        here = '';
+        spy();
+      }
+      const scroller = $('[data-scroll]');
+      const lineOf = () => scroller.getBoundingClientRect().top + $('[data-toc]').offsetHeight + 12;
+      function mark(k) {
+        if (k === here) return;
+        here = k;
+        const bar = $('[data-toc]');
+        for (const b of bar.children) {
+          const on = b.dataset.k === k;
+          b.classList.toggle('sel', on);
+          if (on) bar.scrollLeft = b.offsetLeft - (bar.clientWidth - b.offsetWidth) / 2;
+        }
+      }
+      // หัวข้อที่กำลังอ่านอยู่สว่างในสารบัญ
+      function spy() {
+        if (!toc) return;
+        const line = lineOf() + 24;
+        mark(tocItems().filter((k) => sec(k).getBoundingClientRect().top <= line).pop() || '');
+      }
+      let jumped = 0;
+      let waiting = 0;
+      scroller.addEventListener('scroll', () => {
+        if (waiting || Date.now() - jumped < 200) return;
+        waiting = requestAnimationFrame(() => {
+          waiting = 0;
+          spy();
+        });
+      }, { passive: true });
+      function jump(k) {
+        if (FOLD.includes(k)) setFold(k, false);
+        jumped = Date.now();
+        scroller.scrollTop += sec(k).getBoundingClientRect().top - lineOf();
+        mark(k);
       }
 
       const nodeBtn = (p) => `<button class="rel-name" data-a="visit" data-id="${p.id}"><span class="emoji-tile">${esc(W.nodeIcon(p))}</span><b>${esc(p.name)}</b>${p.stub ? '<span class="badge warn">ยังว่าง</span>' : ''}${icon('right', 16)}</button>`;
@@ -231,7 +339,7 @@ export function openProgram(id = '') {
         const above = box.getBoundingClientRect().bottom < scroll.getBoundingClientRect().top + 1;
         const before = box.offsetHeight;
         const top = scroll.scrollTop;
-        box.innerHTML = map && `<section class="ps"><h3 class="ps-head"><span>🗺️</span><span>เส้นทางข้อมูล</span></h3><div class="map-card">${map}</div></section>`;
+        box.innerHTML = map && `<section class="ps" data-sec="flow"><h3 class="ps-head"><span>🗺️</span><span>เส้นทางข้อมูล</span></h3><div class="map-card">${map}</div></section>`;
         centerMaps(box);
         if (above && before) scroll.scrollTop = top + box.offsetHeight - before;
       }
@@ -343,6 +451,7 @@ export function openProgram(id = '') {
       function addTo(k) {
         opened.add(k);
         drawSections();
+        setFold(k, false);
         if (k === 'users')
           return pickCard({
             title: 'แผนกไหนใช้',
@@ -470,6 +579,8 @@ export function openProgram(id = '') {
           seen = snap();
           if (stub) drawHead();
           drawFlow();
+          for (const k of FOLD) if (has[k]()) settled.add(k);
+          drawFolds();
           return true;
         },
         stale: () => {
@@ -497,12 +608,14 @@ export function openProgram(id = '') {
           drawUsers();
           drawSections();
           drawFlow();
+          settleFolds();
           drawRefs();
           drawTwin();
           drawStarter();
           seen = snap();
         },
         ready: () => fresh && title.focus(),
+        show: () => setFold('note', false),
         afterTitle: () => caretEnd(does),
         // การ์ดใหม่ที่ลบทุกอย่างทิ้ง ไม่ต้องเหลือการ์ดเปล่าไว้
         end() {
@@ -516,6 +629,11 @@ export function openProgram(id = '') {
         click(a, el) {
           if (a === 'more') moreMenu();
           else if (a === 'paste') paste();
+          else if (a === 'study') {
+            save();
+            openStudy(rec.id, { here: true });
+          } else if (a === 'fold') setFold(el.dataset.k, !shut.has(el.dataset.k));
+          else if (a === 'jump') jump(el.dataset.k);
           else if (a === 'visit') go(el.dataset.id);
           else if (a === 'kind') pickKind();
           else if (a === 'icon')

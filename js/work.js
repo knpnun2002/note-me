@@ -21,7 +21,7 @@
 
 import * as store from './store.js';
 import * as L from './logic.js';
-import { inlineText } from './blocks.js';
+import { inlineText, plain } from './blocks.js';
 import { today, uid } from './utils.js';
 
 const norm = (s) => String(s || '').trim().toLowerCase();
@@ -32,7 +32,7 @@ export const NO_NAME = 'ยังไม่มีชื่อ';
 export const typedName = (p) => (p.name === NO_NAME ? '' : p.name || '');
 
 export const products = () => store.all('products').sort((a, b) => (a.group || '').localeCompare(b.group || '', 'th') || byCodeName(a, b));
-export const programs = () => store.all('programs').sort((a, b) => a.name.localeCompare(b.name, 'th'));
+export const programs = () => store.all('programs').sort((a, b) => a.name.localeCompare(b.name, 'th', { numeric: true }));
 export const routines = () => L.activeHabits().filter((h) => h.work);
 export const groups = () => [...new Set(products().map((p) => p.group).filter(Boolean))];
 
@@ -504,6 +504,9 @@ export function guessKind(name) {
 export const HOW = ['อัตโนมัติ', 'Export / Import ไฟล์', 'คัดลอกวาง', 'อีเมล / แชต', 'คนคีย์'];
 export const WHEN = ['ทุกวัน', 'ทุกเช้า', 'ทุกสัปดาห์', 'สิ้นเดือน', 'เมื่อมีงาน', 'ตลอดเวลา'];
 
+// ยังไม่ได้เขียนอะไรเลย: การ์ดที่สร้างไว้ตอนเชื่อมต่อ หรือที่ตั้งแต่ชื่อไว้
+export const isBlankCard = (p) => !!p.stub || !['does', 'where', 'about', 'data', 'calc', 'asks', 'issues', 'steps', 'body'].some((k) => (p[k] || '').trim());
+
 export const findProgram = (name, except) => (norm(name) && programs().find((p) => p.id !== except && norm(p.name) === norm(name))) || null;
 
 // เส้นที่ชี้เข้ามา / ออกไป พร้อมการ์ดอีกฝั่ง (node)
@@ -631,6 +634,54 @@ export function saveProgram(rec, { ins = null, outs = null, steps = null, users 
     }
   }, opts);
   return saved;
+}
+
+// ---------- ค้นหาการ์ด ----------
+
+// ข้อความทั้งใบแยกตามหัวข้อ [ชื่อหัวข้อ, ข้อความ] ใบที่ยังไม่แก้ไม่ต้องแปลงซ้ำทุกตัวอักษรที่พิมพ์ค้นหา
+const texts = new Map();
+function textOf(p) {
+  const old = texts.get(p.id);
+  if (old?.at === p.updatedAt) return old.list;
+  const list = [
+    ['ใช้ทำอะไร', p.does],
+    ['คืออะไร', plain(p.about)],
+    ['เปิดที่ไหน', p.where],
+    ['วิธีใช้', stepsText(stepsOf(p))],
+    ['การคำนวณ', plain(p.calc)],
+    ['ข้อมูลและตาราง', plain(p.data)],
+    ['ปัญหาที่เคยเจอ', plain(p.issues)],
+    ['ต้องไปถาม', plain(p.asks)],
+    ['จดเพิ่มเติม', plain(p.body)],
+  ].filter(([, v]) => v);
+  texts.set(p.id, { at: p.updatedAt, list });
+  return list;
+}
+
+// คืน [{ program, hit }] ชื่อตรงมาก่อน hit = { where: หัวข้อที่เจอ, text: ข้อความรอบๆ } ถ้าไม่ได้เจอในชื่อ
+export function searchPrograms(query) {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const out = [];
+  for (const p of programs()) {
+    const name = p.name.toLowerCase();
+    const left = words.filter((w) => !name.includes(w));
+    if (!left.length) {
+      out.push({ program: p, hit: null });
+      continue;
+    }
+    const near = [
+      ...textOf(p),
+      ['ใครใช้', usersOf(p).map((u) => [u.node.name, ...u.roles].join(' ')).join(', ')],
+      ['รับข้อมูลจาก', incoming(p.id).map((l) => `${l.node.name} ${l.label || ''}`.trim()).join(', ')],
+      ['ส่งข้อมูลไปที่', outgoing(p).map((l) => `${l.node.name} ${l.label || ''}`.trim()).join(', ')],
+    ];
+    if (!left.every((w) => near.some(([, v]) => v.toLowerCase().includes(w)))) continue;
+    const [where, text] = near.find(([, v]) => v.toLowerCase().includes(left[0]));
+    // เริ่มที่ต้นคำที่เจอ จอแคบจะได้ไม่ตัดคำนั้นทิ้ง
+    const i = text.slice(0, text.toLowerCase().indexOf(left[0])).search(/\S*$/);
+    out.push({ program: p, hit: { where, text: `${i ? '…' : ''}${text.slice(i, i + 90).replace(/\s+/g, ' ').trim()}` } });
+  }
+  return out.sort((a, b) => !!a.hit - !!b.hit);
 }
 
 // ---------- แผนผังโปรแกรม ----------

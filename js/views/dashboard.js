@@ -15,6 +15,8 @@ import * as F from '../finance.js';
 import { taskRow, taskAction, openQuickAdd } from './plan.js';
 import { summaryCard, txRow, editTransaction, openTab } from './money.js';
 import { goalCard, addToGoal } from './goals.js';
+import { studyHome } from './programstudy.js';
+import { openWorkTab } from './work.js';
 
 function greeting() {
   const h = new Date().getHours();
@@ -162,6 +164,7 @@ export function render(root) {
       <div>
         <section>
           ${secTitle('เรียนรู้', `<a class="link" href="#/learn">${studied.length ? 'เรียนแล้ววันนี้ ✓' : 'ดูทั้งหมด'}</a>`)}
+          ${studyHome()}
           ${due ? `<button class="card pad review-card has-due" data-act="review"><span class="emoji-tile">🧠</span><span class="row-text"><b>ถึงเวลาทบทวน ${due} เรื่อง</b></span>${icon('right')}</button>` : ''}
           <div class="home-actions">
             <button class="btn" data-act="study-pick">${icon('book', 18)} ${running?.kind === 'study' ? 'เรียนจบ' : 'เริ่มเรียน'}</button>
@@ -212,6 +215,7 @@ export function render(root) {
 
   root.onclick = (e) => {
     if (e.target.closest('[data-goals]')) return openTab('goals');
+    if (e.target.closest('[data-study-home]')) return openWorkTab('today');
     const el = e.target.closest('[data-act]');
     if (!el) return;
     const id = el.closest('[data-id]')?.dataset.id;

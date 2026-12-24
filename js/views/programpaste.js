@@ -6,12 +6,26 @@ import * as S from '../programsum.js';
 import * as B from '../blocks.js';
 import { esc } from '../utils.js';
 import { icon, openSheet, toast } from '../ui.js';
+import { pickWord } from './pickers.js';
 
-export async function copyProgramPrompt() {
-  const text = S.programPrompt();
+// name: โปรแกรมที่จะให้ AI สรุป ('' = ถามก่อน)
+export function copyProgramPrompt(name = '') {
+  if (name && name !== W.NO_NAME) return copyFor(name);
+  // ตัวที่ยังไม่ได้จดขึ้นก่อน เพราะเป็นตัวที่น่าจะเอาไปสรุปที่สุด
+  const list = W.programs().filter((p) => W.kindOf(p) === 'program' && p.name !== W.NO_NAME).sort((a, b) => W.isBlankCard(b) - W.isBlankCard(a));
+  pickWord({
+    title: 'ให้ AI สรุปโปรแกรมไหน',
+    placeholder: 'ค้นหา หรือพิมพ์ชื่อโปรแกรมใหม่',
+    options: list.map((p) => ({ name: p.name, sub: W.isBlankCard(p) ? 'ยังไม่ได้กรอก' : p.does?.split('\n')[0] })),
+    onPick: copyFor,
+  });
+}
+
+async function copyFor(name) {
+  const text = S.programPrompt(name);
   try {
     await navigator.clipboard.writeText(text);
-    toast('คัดลอกคำสั่งแล้ว เปิดโฟลเดอร์โปรแกรมใน ZCode แล้ววางได้เลย');
+    toast(`คัดลอกคำสั่งของ "${name}" แล้ว เปิดโฟลเดอร์โปรแกรมใน ZCode แล้ววางได้เลย`);
   } catch {
     openSheet({
       title: 'คัดลอกข้อความนี้',
@@ -43,7 +57,7 @@ export function openProgramPaste({ id = '', onSaved = () => {} } = {}) {
         error.hidden = !t;
       };
       box.oninput = () => say('');
-      sheet.querySelector('[data-prompt]').onclick = copyProgramPrompt;
+      sheet.querySelector('[data-prompt]').onclick = () => copyProgramPrompt(card?.name);
       sheet.querySelector('[data-clip]').onclick = async () => {
         try {
           const text = await navigator.clipboard.readText();
@@ -103,18 +117,19 @@ function mentioned(sum) {
 }
 
 function review(sum, id, onSaved, more) {
-  const card = (id && store.get('programs', id)) || W.programs().find((p) => S.sameName(p.name, sum.name)) || null;
+  const card = (id && store.get('programs', id)) || W.programs().find((p) => S.sameName(p.name, sum.name)) || (sum.name && W.programs().find((p) => S.isCalled(p.name, sum.name))) || null;
   const clash = card ? S.clashes(card, sum) : [];
   const cards = mentioned(sum);
   const others = W.programs().filter((p) => p.id !== card?.id);
   const named = card && card.name !== W.NO_NAME;
 
   const pickRow = (c, i) => {
-    const twin = others.find((p) => S.sameName(p.name, c.name));
+    const same = others.find((p) => S.sameName(p.name, c.name));
+    const twin = same || others.find((p) => S.isCalled(p.name, c.name)); // ชื่อใกล้กัน เลือกให้ก่อน แต่ยังเปลี่ยนเป็นสร้างใหม่ได้
     const option = (v, text, on) => `<option value="${esc(v)}" ${on ? 'selected' : ''}>${esc(text)}</option>`;
     return `<label class="field pp-link"><span><b>${esc(c.name)}</b> ${esc(c.why.join(' · '))}</span>
       <select data-card="${i}">
-        ${twin ? '' : option('new', `สร้างการ์ดใหม่ ${W.KINDS[c.kind].icon} ${c.name}`, true)}
+        ${same ? '' : option('new', `สร้างการ์ดใหม่ ${W.KINDS[c.kind].icon} ${c.name}`, !twin)}
         ${others.map((p) => option(p.id, `ใช้การ์ดเดิม ${W.nodeIcon(p)} ${p.name}`, p === twin)).join('')}
         ${option('', 'ไม่เชื่อม')}
       </select></label>`;
@@ -138,9 +153,10 @@ function review(sum, id, onSaved, more) {
       ${
         named
           ? `<p class="hint top">เติมลงการ์ดที่มีอยู่แล้ว <b>${esc(`${W.nodeIcon(card)} ${card.name}`)}</b></p>
-             ${sum.name && !S.sameName(sum.name, card.name) ? `<p class="hint warn">สรุปนี้เขียนชื่อว่า "${esc(sum.name)}" เช็กก่อนว่าวางถูกการ์ด</p>` : ''}`
+             ${sum.name && !S.isCalled(card.name, sum.name) ? `<p class="hint warn">สรุปนี้เขียนชื่อว่า "${esc(sum.name)}" เช็กก่อนว่าวางถูกการ์ด</p>` : ''}`
           : `<label class="field"><span>ชื่อโปรแกรม (สร้างการ์ดใหม่)</span><input name="name" value="${esc(sum.name)}" maxlength="60"></label>`
       }
+      ${S.takesIcon(card, sum) ? `<p class="hint">ไอคอนใหม่: ${esc(sum.icon)}</p>` : ''}
       ${clash.length ? '<p class="hint">หัวข้อที่มีป้าย "มีของเดิม" จะเก็บของเดิมไว้ จนกว่าคุณจะเลือกเป็นอย่างอื่น</p>' : ''}
       ${['does', 'where', 'about', 'steps', 'calc', 'data', 'asks', 'issues', 'extra'].map(part).join('')}
       ${cards.length ? `<div class="pp-links"><h3>🔗 เชื่อมกับการ์ดไหน</h3><p class="hint">ถ้าชื่อไม่ตรงแต่เป็นตัวเดียวกัน เลือกการ์ดเดิมได้</p>${cards.map(pickRow).join('')}</div>` : ''}

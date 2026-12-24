@@ -9,32 +9,46 @@ import * as B from './blocks.js';
 
 // ---------- คำสั่งให้ AI ----------
 
-const RULES = `ช่วยอ่านโค้ดและไฟล์ทั้งหมดในโฟลเดอร์นี้ แล้วสรุปให้คนที่ไม่ใช่โปรแกรมเมอร์อ่านเข้าใจ
+const FIRST = 'ช่วยอ่านโค้ด แล้วสรุปโปรแกรมนี้ให้คนที่ไม่ใช่โปรแกรมเมอร์อ่านเข้าใจ';
+const NAMES_MAX = 60; // แนบรายชื่อการ์ดไม่เกินนี้ คำสั่งจะได้ไม่ยาวเกินไป
 
-กติกา
+const RULES = `กติกา
 - อ่านอย่างเดียว ห้ามแก้ไฟล์ ห้ามสร้างไฟล์ ห้ามรันโปรแกรม ห้ามต่อฐานข้อมูล
-- สรุปจากสิ่งที่เจอจริงเท่านั้น ห้ามเดา ข้อไหนไม่เจอให้เขียนว่า "ไม่พบในโค้ด" แล้วใส่เป็นคำถามในหัวข้อสุดท้าย
+- สรุปจากสิ่งที่เจอจริงเท่านั้น ห้ามเดา ข้อไหนไม่เจอให้เว้นว่างไว้ แล้วใส่เป็นคำถามในหัวข้อสุดท้าย
 - ห้ามใส่รหัสผ่าน API key connection string หรือข้อมูลส่วนตัวของลูกค้า
 - ภาษาไทยง่ายๆ บรรทัดละหนึ่งเรื่อง ศัพท์เทคนิคให้แปลในวงเล็บ
-- ชื่อปุ่ม เมนู และตาราง ให้เขียนตรงกับในโปรแกรม
-- ใช้ชื่อโปรแกรม แผนก และตารางแบบเดียวกันทุกครั้ง
+- ชื่อปุ่มและเมนู ให้เขียนตรงกับในโปรแกรม
 - ไฮไลต์คำสำคัญแบบ {{bg-yellow|คำ}} และตัวเลขแบบ {{bg-sky|ตัวเลข}} เฉพาะคำสั้นๆ
 - ห้ามใช้ตาราง markdown
-- ตอบในกล่องโค้ดเดียว ตามแบบฟอร์มนี้ ห้ามเปลี่ยนชื่อหัวข้อ
-- หัวข้อที่มี ## ให้ทำซ้ำจนครบทุกรายการ`;
+- ตอบในกล่องโค้ดเดียว ตามแบบฟอร์มข้างล่าง ห้ามเปลี่ยนชื่อหัวข้อ
 
-const FORM = `[NOTE ME PROGRAM]
+ความยาว
+- ตาราง: เลือกเฉพาะตารางหลักที่ต้องรู้ ไม่เกิน 10 ตาราง ที่เหลือใส่แค่ชื่อในบรรทัด "ตารางอื่นที่ใช้ด้วย"
+- ห้ามใส่ไฟล์โค้ด (.py .js .html) ในหัวข้อตาราง
+- ช่องสำคัญ: ไม่เกิน 5 ช่องต่อตาราง
+- "ข้อมูลอะไร" ไม่เกิน 40 ตัวอักษร รายละเอียดให้ไปใส่ในบรรทัด "มาจากส่วนไหน" หรือ "ออกจากส่วนไหน"
+- วิธีใช้: ไม่เกิน 12 ขั้น
+
+ต้นทางและปลายทาง
+- ใส่เฉพาะระบบ ไฟล์ หรือฐานข้อมูลอื่น
+- ห้ามใส่หน้าจอของโปรแกรมนี้เอง และห้ามใส่คนที่กดใช้`;
+
+const FORM = `แบบฟอร์ม (หัวข้อที่มี ## ให้ทำซ้ำตามจำนวนรายการ)
+
+[NOTE ME PROGRAM]
 ชื่อโปรแกรม:
+ไอคอน: (อิโมจิ 1 ตัวที่เห็นแล้วนึกถึงโปรแกรมนี้)
 ใช้ทำอะไร: (หนึ่งประโยค)
-เปิดที่ไหน:
+เปิดที่ไหน: (ลิงก์เต็ม ถ้าเจอ)
 
 # 💡 โปรแกรมนี้คืออะไร
-- (โปรแกรมอะไร แก้ปัญหาอะไร ถ้าไม่มีจะลำบากตรงไหน 3-5 บรรทัด)
+- (แก้ปัญหาอะไร ถ้าไม่มีจะลำบากตรงไหน 3-5 บรรทัด)
 
 # 🗄️ ข้อมูลและตาราง
-- ฐานข้อมูลที่ใช้: (ชนิดและชื่อ)
-- เก็บข้อมูลยังไง: (บันทึกตอนไหน เก็บที่ไหน)
-## (ชื่อตารางหรือไฟล์)
+- ฐานข้อมูลที่ใช้:
+- เก็บข้อมูลยังไง:
+- ตารางอื่นที่ใช้ด้วย: (ชื่อ, ชื่อ, ชื่อ)
+## (ชื่อตารางหลัก)
 - เก็บอะไร: (หนึ่งแถวคืออะไร)
 - ช่องสำคัญ: (ชื่อช่อง = ความหมาย)
 - โปรแกรมทำอะไรกับตารางนี้: (อ่าน / เพิ่ม / แก้ไข / ลบ)
@@ -42,7 +56,7 @@ const FORM = `[NOTE ME PROGRAM]
 
 # 📥 รับข้อมูลจาก
 ## (ชื่อต้นทาง)
-- ชนิด: (โปรแกรม / ไฟล์ / ฐานข้อมูล / แผนก / ระบบภายนอก / คนคีย์)
+- ชนิด: (โปรแกรม / ไฟล์ / ฐานข้อมูล / ระบบภายนอก)
 - ข้อมูลอะไร:
 - แผนกไหนส่งมา:
 - มาจากส่วนไหน:
@@ -60,34 +74,52 @@ const FORM = `[NOTE ME PROGRAM]
 - บ่อยแค่ไหน:
 
 # 📋 วิธีใช้ทีละขั้น
-1. (กดอะไร ตรงไหน แล้วจะเห็นอะไร ขั้นละหนึ่งการกระทำ)
+1. (กดอะไร ตรงไหน แล้วจะเห็นอะไร)
 2. (ถ้าขั้นนี้ต้องไปทำต่อที่โปรแกรมอื่น ให้ลงท้ายด้วย → ชื่อโปรแกรม)
 
 # 🧮 การคำนวณ
-(ถ้าไม่มี ให้เขียนว่า "ไม่มีการคำนวณ")
 ## (ชื่อสิ่งที่คำนวณ)
 - คิดเพื่ออะไร:
 - สูตร: (เขียนเป็นภาษาคน)
 - ตัวอย่าง: (สมมติตัวเลขง่ายๆ เช่น 100 ชิ้น แล้วคิดให้ดูทีละขั้น)
 - เห็นผลที่หน้าไหน:
-- อยู่ในโค้ดตรงไหน: (ชื่อไฟล์และฟังก์ชัน)
-
-# 🗺️ เส้นทางข้อมูลทั้งหมด
-(หนึ่งบรรทัดต่อหนึ่งเส้น เรียงจากต้นทางไปปลายทาง)
-1. ต้นทาง → ข้อมูลอะไร → โปรแกรมนี้
-2. โปรแกรมนี้ → ข้อมูลอะไร → ปลายทาง
+- อยู่ในโค้ดตรงไหน:
 
 # 👥 ใครใช้
-## (ชื่อแผนก)
+## (ชื่อแผนก ถ้าไม่รู้ ไม่ต้องใส่หัวข้อนี้)
 - ตำแหน่ง:
 - ใช้ทำอะไร:
 
 # ❓ ยังไม่แน่ใจ ต้องถามคนใช้จริง
 - [ ] (คำถามที่เอาไปถามได้เลย)`;
 
-export const programPrompt = () => `${RULES}\n\n${FORM}`;
-// วางคำสั่งแทนคำตอบ (คัดลอกผิดอัน)
-export const isPrompt = (text) => String(text).includes(RULES.split('\n')[0]);
+// name: โปรแกรมที่จะให้สรุป  ชื่อการ์ดที่มีอยู่แนบไปด้วย AI จะได้ใช้ชื่อเดิม ไม่ตั้งชื่อใหม่ให้ของที่มีแล้ว
+export function programPrompt(name) {
+  const mine = aliasesOf(name).map(squash).filter((a) => a.length > 3);
+  const cards = W.programs().filter((p) => p.name !== W.NO_NAME);
+  const ready = (p) => !W.isBlankCard(p) || W.incoming(p.id).length > 0 || W.outgoing(p).length > 0;
+  const others = cards
+    // การ์ดเปล่าที่มีชื่อโปรแกรมนี้อยู่ในตัว (เช่น "หน้าเว็บ …") คือส่วนหนึ่งของมันเอง ไม่ใช่ต้นทางหรือปลายทาง
+    .filter((p) => W.kindOf(p) !== 'person' && !isCalled(p.name, name) && !(p.stub && mine.some((a) => squash(p.name).includes(a))))
+    .sort((a, b) => ready(b) - ready(a))
+    .slice(0, NAMES_MAX)
+    .map((p) => p.name);
+  const depts = cards.filter((p) => W.kindOf(p) === 'person').map((p) => p.name);
+  return [
+    FIRST,
+    `โปรแกรมที่ให้สรุป: ${name}\nอ่านเฉพาะไฟล์ที่เกี่ยวกับโปรแกรมนี้ โปรแกรมอื่นในโฟลเดอร์เดียวกันไม่ต้องสรุป`,
+    [
+      RULES,
+      others.length && `- ถ้าเป็นตัวเดียวกับในรายชื่อนี้ ให้ใช้ชื่อนี้ตรงตัว: ${others.join(', ')}`,
+      depts.length && `- แผนกที่มีอยู่แล้ว: ${depts.join(', ')}`,
+    ]
+      .filter(Boolean)
+      .join('\n'),
+    FORM,
+  ].join('\n\n');
+}
+// วางคำสั่งแทนคำตอบ (คัดลอกผิดอัน) รวมถึงคำสั่งรุ่นก่อนที่อาจคัดลอกค้างไว้
+export const isPrompt = (text) => [FIRST, 'ช่วยอ่านโค้ดและไฟล์ทั้งหมดในโฟลเดอร์นี้'].some((t) => String(text).includes(t));
 
 // ---------- อ่านทีละบรรทัด ----------
 
@@ -97,6 +129,10 @@ const TEMPLATE = new Set(FORM.split('\n').map((l) => l.trim()).filter((l) => /\(
 // \uFE0F ตามหลังอิโมจิบางตัว (🗄️ 🗺️) นับเป็นเครื่องหมายเสริมตัวอักษร ต้องตัดเอง
 const squash = (s) => B.inlineText(s).replace(/[^\p{L}\p{M}\p{N}]|[\uFE00-\uFE0F\u20E3]/gu, '').toLowerCase();
 export const sameName = (a, b) => !!squash(a) && squash(a) === squash(b);
+// ชื่อที่ใช้เรียกได้: ชื่อเต็ม ชื่อที่ไม่มีวงเล็บ และชื่อเมนูในวงเล็บ เช่น "ระบบขาย (เมนู: Sales)"
+const aliasesOf = (name) => [name, name.replace(/\s*[(（][^)）]*[)）]\s*/g, ' ').trim(), ...[...name.matchAll(/[(（]\s*เมนู\s*[:：]?\s*([^)）]+)[)）]/g)].map((m) => m[1].trim())].filter(Boolean);
+// ชื่อหนึ่งเป็นชื่อเรียกของอีกชื่อ (ถ้าวงเล็บต่างกันทั้งคู่ ถือว่าคนละตัว)
+export const isCalled = (a, b) => aliasesOf(a).some((x) => sameName(x, b)) || aliasesOf(b).some((x) => sameName(x, a));
 
 // ชื่อหัวข้อ: exact = ตรงตามแบบ, loose = คำที่พอเดาได้ (ใช้กับหัวข้อระดับบนสุดเท่านั้น)
 const SECTIONS = [
@@ -130,26 +166,31 @@ function pair(line) {
 }
 
 const NONE = /^(ไม่พบ(ในโค้ด|ข้อมูล)?|ไม่มี|ไม่ระบุ|ไม่ทราบ|ไม่แน่ใจ|[-–—]+|n\/?a|none)\.?$/i;
+// "ไม่พบในโค้ด (ไม่ระบุแผนก)" ก็คือไม่รู้เหมือนกัน เอาไปตั้งเป็นชื่อการ์ดหรือตำแหน่งไม่ได้
+const NONE_NAME = /^(ไม่(พบ|มี|ระบุ|ทราบ|แน่ใจ|รู้)|[-–—]+$|(n\/?a|none|unknown)\b)/i;
+const isName = (v) => {
+  const s = B.inlineText(v).replace(/`/g, '').trim().replace(/^\((.*)\)$/, '$1').trim();
+  return !!s && !NONE_NAME.test(s);
+};
 // ค่าที่แปลว่า "ไม่รู้" ไม่ต้องลงช่อง (คำถามอยู่ในหัวข้อสุดท้ายแล้ว)
 const known = (v) => {
   const s = B.inlineText(v).replace(/`/g, '').trim();
   return NONE.test(s.replace(/^\((.*)\)$/, '$1').trim()) ? '' : s;
 };
 
-const words = (v) => v.split(/\s*[,،、/]\s*|\s+และ\s*/).map((x) => x.trim()).filter(Boolean);
-
-// แบ่งด้วยจุลภาค ยกเว้นที่อยู่ในวงเล็บ
-function commas(v) {
+// แบ่งด้วยจุลภาค ยกเว้นที่อยู่ในวงเล็บ marks: ตัวอักษรที่ใช้แบ่ง
+function commas(v, marks = ',') {
   const out = [''];
   let deep = 0;
   for (const c of v) {
-    if (c === '(') deep++;
-    if (c === ')') deep--;
-    if (c === ',' && deep <= 0) out.push('');
+    if ('(（'.includes(c)) deep++;
+    if (')）'.includes(c)) deep--;
+    if (marks.includes(c) && deep <= 0) out.push('');
     else out[out.length - 1] += c;
   }
   return out.map((x) => x.trim()).filter(Boolean);
 }
+const words = (v) => commas(v.replace(/\s+และ\s*(?![^(（]*[)）])/g, ','), ',،、/');
 
 // หัวข้อย่อย (ตาราง ต้นทาง แผนก ฯลฯ) แต่ละอันมีบรรทัดของตัวเอง pre = บรรทัดก่อนหัวข้อย่อยแรก
 function split(lines) {
@@ -196,6 +237,7 @@ function howFrom(v) {
 }
 
 // รายการที่เป็น ## ชื่อ + "- ป้าย: ค่า" ถ้า AI เขียนเป็นจุดอย่างเดียว ("- POS: ยอดขาย") ก็อ่านได้ first = ช่องที่ค่าหลังชื่อไปลง
+// lost: AI บอกว่าไม่รู้ชื่อ ไม่สร้างการ์ดให้ แต่เรื่องอื่นที่เขียนไว้ใต้ชื่อนั้น (ใน rest) ต้องไม่หาย
 function records(lines, keys, first) {
   const { pre, items } = split(lines);
   const out = [];
@@ -214,17 +256,29 @@ function records(lines, keys, first) {
   for (const text of pre) {
     const p = pair(text);
     if (cur && p && keyOf(keys, p.key)) {
-      read(cur, text);
+      if (!cur.lost) read(cur, text);
+      else if (known(p.value)) cur.rest.push(text);
       continue;
     }
     const name = nameOf(p ? p.key : strip(text));
-    if (!known(name) || !BULLET.test(text)) continue;
+    if (!BULLET.test(text)) continue;
+    if (!isName(name)) {
+      cur = { name, lost: true, rest: known(name) || (p && known(p.value)) ? [`- ${strip(text)}`] : [] };
+      out.push(cur);
+      continue;
+    }
     cur = { name, rest: [] };
     if (p && known(p.value)) cur[first] = known(p.value);
     out.push(cur);
   }
   for (const it of items) {
-    if (!known(it.name)) continue;
+    if (!isName(it.name)) {
+      const told = it.lines.filter((l) => known(pair(l)?.value ?? strip(l)));
+      const hint = it.name.match(/[(（](.+)[)）]/)?.[1];
+      if (hint && isName(hint)) told.unshift(`- ${hint}`);
+      if (told.length) out.push({ name: it.name, lost: true, rest: told });
+      continue;
+    }
     const rec = { name: it.name, rest: [] };
     it.lines.forEach((l) => read(rec, l));
     out.push(rec);
@@ -322,7 +376,7 @@ function stepsFrom(lines, names) {
 
 // "A → ข้อมูล → B" เส้นที่ยังไม่มีในรับ / ส่ง เพิ่มให้ เส้นที่ไม่เกี่ยวกับโปรแกรมนี้โดยตรงคืนเป็นข้อความ
 function flowFrom(lines, sum) {
-  const me = (s) => sameName(s, sum.name) || sameName(s, 'โปรแกรมนี้');
+  const me = (s) => isCalled(sum.name, s) || sameName(s, 'โปรแกรมนี้');
   const left = [];
   for (const l of lines) {
     if (l.head) {
@@ -337,8 +391,8 @@ function flowFrom(lines, sum) {
     for (const [from, label, to] of hops) {
       const list = me(to) ? sum.ins : me(from) ? sum.outs : null;
       const other = me(to) ? from : to;
-      if (!list || me(other)) all = false;
-      else if (!list.some((x) => sameName(x.name, other))) list.push({ name: other, kind: W.guessKind(other), label, part: '', how: '', when: '', who: '', next: '' });
+      if (!list || me(other) || !isName(other)) all = false;
+      else if (!list.some((x) => isCalled(x.name, other))) list.push({ name: other, kind: W.guessKind(other), label, part: '', how: '', when: '', who: '', next: '' });
     }
     if (!all) left.push(`- ${line}`);
   }
@@ -347,7 +401,7 @@ function flowFrom(lines, sum) {
 
 // ---------- แยกทั้งก้อน ----------
 
-const EMPTY = { name: '', does: '', where: '', about: '', data: '', calc: '', asks: '', issues: '', extra: '', steps: [], ins: [], outs: [], users: [] };
+const EMPTY = { name: '', icon: '', does: '', where: '', about: '', data: '', calc: '', asks: '', issues: '', extra: '', steps: [], ins: [], outs: [], users: [] };
 
 function parseOne(text) {
   const src = text.split('\n').filter((l) => !TEMPLATE.has(l.trim()));
@@ -387,6 +441,11 @@ function parseOne(text) {
     if (!line.trim()) continue;
     if (!cur) {
       const p = pair(line);
+      if (p && /^(ไอคอน|อิโมจิ|icon)/i.test(p.key)) {
+        sum.icon = p.value.match(/\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier}|\u200D\p{Extended_Pictographic})*/u)?.[0] || '';
+        lastTop = 'name';
+        continue;
+      }
       const k = p && (/^ชื่อ/.test(p.key) ? 'name' : /ทำอะไร/.test(p.key) ? 'does' : /ที่ไหน|เปิดยังไง/.test(p.key) ? 'where' : '');
       if (k) {
         found++;
@@ -400,16 +459,24 @@ function parseOne(text) {
   }
 
   const raw = (k) => (parts[k] || []).map((l) => (l.head ? `## ${l.head}` : l.text)).join('\n').trim();
-  const loose = (title, list) => list.filter((r) => r.rest.length).forEach((r) => extra.push(`## ${title} ${r.name}`, ...r.rest));
+  const loose = (title, list, what = 'ที่ไหน') => list.filter((r) => r.rest.length).forEach((r) => extra.push(`## ${title} ${r.lost ? `(ยังไม่รู้ว่า${what})` : r.name}`, ...r.rest));
   const link = (r) => ({ name: r.name, kind: kindFrom(r.kind || '', r.name), label: r.label || '', part: r.part || '', how: howFrom(r.how || ''), when: r.when || '', who: r.who || '', next: r.next || '' });
   for (const [k, title] of [['ins', 'รับข้อมูลจาก'], ['outs', 'ส่งข้อมูลไปที่']]) {
     const list = records(parts[k] || [], LINK_KEYS, 'label').filter((r) => !sameName(r.name, sum.name));
-    sum[k] = list.map(link);
+    sum[k] = list.filter((r) => !r.lost).map(link);
     loose(title, list);
   }
   const users = records(parts.users || [], USER_KEYS, 'use');
-  sum.users = users.map((r) => ({ name: r.name, roles: words(r.roles || ''), use: r.use || '' }));
-  loose('ใครใช้', users);
+  sum.users = [];
+  for (const r of users) {
+    if (r.lost) continue;
+    const roles = words(r.roles || '');
+    // "ไม่พบในโค้ด (แยกแค่ admin กับผู้ใช้ทั่วไป)" ไม่ใช่ชื่อตำแหน่ง แต่เก็บคำอธิบายไว้
+    const unsure = roles.filter((x) => !isName(x) && /[(（:]/.test(x));
+    if (unsure.length) r.rest.push(`- ตำแหน่ง: ${unsure.join(', ')}`);
+    sum.users.push({ name: r.name, roles: roles.filter(isName), use: r.use || '' });
+  }
+  loose('ใครใช้', users, 'แผนกไหน');
   const flow = flowFrom(parts.flow || [], sum);
   if (flow.length) extra.push('# 🗺️ เส้นทางข้อมูลอื่นๆ', ...flow);
   sum.steps = stepsFrom(parts.steps || [], [...sum.ins, ...sum.outs].map((l) => l.name).concat(W.programs().map((p) => p.name)).filter((n) => !sameName(n, sum.name)));
@@ -462,6 +529,9 @@ function joinLinks(old, add) {
   return out;
 }
 
+// ไอคอนจาก AI ใช้เมื่อการ์ดยังเป็นไอคอนตั้งต้น ที่เลือกเองไว้แล้วไม่เปลี่ยน
+export const takesIcon = (rec, sum) => !!sum.icon && (!rec?.icon || rec.icon === W.KINDS[W.kindOf(rec)].icon);
+
 // บันทึกสรุปลงการ์ด id ('' = สร้างใหม่)
 // cardOf: Map ชื่อในสรุป → { id } การ์ดที่มีอยู่ | { kind } สร้างใหม่ | null ไม่เอา   pick: { หัวข้อที่ชนกัน: 'old' | 'both' | 'new' }
 export function applyProgram(id, sum, cardOf, pick = {}) {
@@ -480,6 +550,7 @@ export function applyProgram(id, sum, cardOf, pick = {}) {
     const next = { ...rec };
     delete next.stub;
     if (rec.name === W.NO_NAME && sum.name) next.name = sum.name;
+    if (takesIcon(rec, sum)) next.icon = sum.icon;
     const choose = (k, old, fresh, both) => (!fresh.length ? old : !old.length ? fresh : { new: fresh, both: both() }[pick[k]] || old);
     for (const k of ['does', 'where', ...TEXT]) next[k] = choose(k, (rec[k] || '').trim(), sum[k], () => `${rec[k].trim()}\n${sum[k]}`);
     if (sum.extra && !(rec.body || '').includes(sum.extra)) next.body = [(rec.body || '').trim(), sum.extra].filter(Boolean).join('\n');
