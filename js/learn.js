@@ -18,6 +18,31 @@ export const GENERAL = { id: '', name: 'ทั่วไป', icon: '💡', color
 export const subjectOf = (id) => (id && store.get('subjects', id)) || GENERAL;
 export const notes = () => store.all('knowledge').sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
 
+// วิชาของโน้ต ถ้าวิชานั้นถูกลบไปแล้วนับเป็นทั่วไป
+export const subjectIdOf = (n) => (store.get('subjects', n.subjectId) ? n.subjectId : '');
+
+// จำนวนเรื่องของแต่ละวิชา: Map(id -> จำนวน)
+export function noteCounts() {
+  const out = new Map();
+  for (const n of notes()) out.set(subjectIdOf(n), (out.get(subjectIdOf(n)) || 0) + 1);
+  return out;
+}
+
+// วิชาที่ปักไว้แถวหน้าในคลังความรู้ เก็บเป็น record แยกในคอลเลกชัน settings (id ว่าง = ทั่วไป)
+const PINS_ID = 'subjectPins';
+export const pinnedSubjects = () => (store.get('settings', PINS_ID)?.ids || []).filter((id) => !id || store.get('subjects', id));
+export function togglePin(id) {
+  const cur = pinnedSubjects();
+  store.put('settings', { id: PINS_ID, ids: cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id] });
+}
+
+// ทุกวิชารวมทั่วไป ตัวที่ปักมาก่อนตามลำดับที่ปัก ที่เหลือเรียงตามเดิม
+export function subjectsByPin() {
+  const all = [...subjects(), GENERAL];
+  const pins = pinnedSubjects();
+  return [...pins.map((id) => all.find((s) => s.id === id)), ...all.filter((s) => !pins.includes(s.id))];
+}
+
 // ---------- คำสั่งสำเร็จรูปสำหรับวางใน Claude Project / Gemini Gem ----------
 
 const EXTRA = {

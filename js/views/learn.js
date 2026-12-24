@@ -51,6 +51,13 @@ export function render(root) {
       root.querySelector('[data-notes]').innerHTML = noteList();
     };
 
+  rowSize.disconnect();
+  const row = root.querySelector('[data-subjects]');
+  if (row) {
+    fitSubjects(row);
+    rowSize.observe(row);
+  }
+
   root.onclick = (e) => {
     const t = e.target.closest('[data-tab]');
     if (t) {
@@ -68,6 +75,11 @@ export function render(root) {
       case 'filter':
         filter = el.dataset.id;
         return render(root);
+      case 'subjects':
+        return pickFilter((id) => {
+          filter = id;
+          render(root);
+        });
       case 'subject':
         return editSubject(store.get('subjects', el.dataset.id));
       case 'prompt':
@@ -143,8 +155,7 @@ function todayTab() {
 function noteList() {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   const list = K.notes().filter((n) => {
-    const sid = store.get('subjects', n.subjectId) ? n.subjectId : '';
-    if (filter === 'check' ? n.checked !== false : filter !== 'all' && sid !== filter) return false;
+    if (filter === 'check' ? n.checked !== false : filter !== 'all' && K.subjectIdOf(n) !== filter) return false;
     const text = `${n.title} ${plain(n.body)} ${(n.cards || []).map((c) => plain(`${c.q}\n${c.a}`)).join(' ')}`.toLowerCase();
     return words.every((w) => text.includes(w));
   });
@@ -165,14 +176,150 @@ function noteList() {
     .join('');
 }
 
-function notesTab() {
+// แถวเลือกวิชายาวไม่เกินหนึ่งบรรทัด ที่ไม่พอดีไปรวมในปุ่ม "อีก N" (วิชาที่เลือกอยู่ต้องเห็นเสมอ)
+const nameOf = (s) => `${s.icon || '📘'} ${s.name}`;
+const filterChip = (id, text, attrs = '') =>
+  `<button class="fchip ${id === filter ? 'sel' : ''}" aria-pressed="${id === filter}" data-act="filter" data-id="${id}" ${attrs}>${esc(text)}</button>`;
+
+function subjectRow() {
   const unchecked = K.notes().filter((n) => n.checked === false).length;
-  const chips = [['all', 'ทั้งหมด'], ...(unchecked || filter === 'check' ? [['check', `ยังไม่ได้เช็ก ${unchecked}`]] : []), ...K.subjects().map((s) => [s.id, `${s.icon} ${s.name}`]), ['', `${K.GENERAL.icon} ทั่วไป`]];
+  const list = K.subjectsByPin();
+  return `<div class="filter-chips fit" data-subjects>
+    ${filterChip('all', 'ทั้งหมด')}
+    ${unchecked || filter === 'check' ? filterChip('check', `ยังไม่ได้เช็ก ${unchecked}`) : ''}
+    ${list.map((s, i) => filterChip(s.id, nameOf(s), `data-fit="${i}"`)).join('')}
+    <button class="fchip rest" data-act="subjects" aria-haspopup="dialog">อีก <span>${list.length}</span> ${icon('down', 14)}</button>
+  </div>`;
+}
+
+function fitSubjects(row) {
+  const rest = row.querySelector('.rest');
+  const check = row.querySelector('[data-id="check"]');
+  const chips = [...row.querySelectorAll('[data-fit]')].sort((a, b) => a.dataset.fit - b.dataset.fit);
+  for (const el of row.children) el.hidden = false;
+  row.classList.remove('tight');
+  const gap = parseFloat(getComputedStyle(row).columnGap) || 0;
+  const width = (el) => (el ? el.getBoundingClientRect().width + gap : 0);
+  const place = (shown) => {
+    for (const el of [...shown, ...chips.filter((c) => !shown.includes(c))]) {
+      el.hidden = !shown.includes(el);
+      rest.before(el);
+    }
+    rest.hidden = shown.length === chips.length;
+    rest.querySelector('span').textContent = chips.length - shown.length;
+  };
+
+  const room = width(row) - width(row.firstElementChild) - width(check);
+  if (chips.reduce((n, el) => n + width(el), 0) <= room) return place(chips);
+
+  let free = room - width(rest);
+  const pins = K.pinnedSubjects();
+  // ใส่ทีละตัวเท่าที่พอ ตัวที่ยาวเกินข้ามไปเอาตัวสั้นมาเติม แต่ไม่ให้แซงตัวที่ปักไว้
+  const fill = (list) => {
+    let left = free;
+    const out = [];
+    for (const el of list) {
+      if (width(el) <= left) {
+        out.push(el);
+        left -= width(el);
+      } else if (pins.includes(el.dataset.id)) break;
+    }
+    return out;
+  };
+  const sel = chips.find((el) => el.dataset.id === filter);
+  let shown = fill(chips);
+  if (sel && !shown.includes(sel)) {
+    // ที่ไม่พอ: ให้วิชาที่เลือกอยู่ก่อน ปุ่ม "ยังไม่ได้เช็ก" กลับมาเมื่อกดทั้งหมด
+    if (check && width(sel) > free) {
+      free += width(check);
+      check.hidden = true;
+    }
+    if (width(sel) > free) {
+      row.classList.add('tight');
+      shown = [sel];
+    } else shown = fill([sel, ...chips.filter((el) => el !== sel)]);
+  }
+  place(shown);
+}
+
+// จอหมุน หน้าต่างเปลี่ยนขนาด หรือฟอนต์เพิ่งโหลดเสร็จ: จัดแถวใหม่
+const refit = () => {
+  const row = document.querySelector('[data-subjects]');
+  if (row) fitSubjects(row);
+};
+const rowSize = new ResizeObserver(refit);
+document.fonts?.addEventListener?.('loadingdone', refit);
+
+// ตารางเลือกวิชา เลือกได้ว่าวิชาไหนปักไว้แถวหน้า
+function pickFilter(onPick) {
+  const list = K.subjectsByPin();
+  const counts = K.noteCounts();
+  let pinning = false;
+  openSheet({
+    title: 'เลือกวิชา',
+    guard: false,
+    body: `<div class="pick">
+      ${list.length > 8 ? `<label class="search-box">${icon('search', 18)}<input type="search" placeholder="พิมพ์ชื่อวิชา" data-find autocomplete="off" aria-label="ค้นหาวิชา" autofocus></label>` : ''}
+      <div class="row-between subject-head"><span class="muted small" data-hint></span><button type="button" class="btn btn-sm" data-mode></button></div>
+      <div class="subject-grid" data-grid></div></div>`,
+    onMount(sheet, close) {
+      const find = sheet.querySelector('[data-find]');
+      const grid = sheet.querySelector('[data-grid]');
+      const draw = () => {
+        const pins = K.pinnedSubjects();
+        const words = (find?.value || '').toLowerCase().split(/\s+/).filter(Boolean);
+        const found = list.filter((s) => words.every((w) => [s.name, ...(s.aliases || [])].join(' ').toLowerCase().includes(w)));
+        sheet.querySelector('[data-hint]').textContent = pinning ? 'แตะวิชาที่อยากให้อยู่แถวหน้า ปักก่อนขึ้นก่อน' : `${list.length} วิชา`;
+        sheet.querySelector('[data-mode]').textContent = pinning ? 'เสร็จแล้ว' : '📌 ปักหมุด';
+        grid.innerHTML =
+          found
+            .map((s) => {
+              const pinned = pins.includes(s.id);
+              const on = pinning ? pinned : s.id === filter;
+              const end = pinning ? `<span class="tick ${pinned ? 'on' : ''}">${icon('check', 16)}</span>` : `<small>${pinned ? '📌 ' : ''}${counts.get(s.id) || 0}</small>`;
+              return `<button type="button" class="subject-tile ${on ? 'sel' : ''}" aria-pressed="${on}" data-id="${s.id}"><span class="subject-ic">${esc(s.icon || '📘')}</span><span class="subject-name">${esc(s.name)}</span>${end}</button>`;
+            })
+            .join('') || '<p class="hint top">ไม่พบวิชานี้</p>';
+        return found;
+      };
+      draw();
+      const pick = (id) => {
+        close();
+        onPick(id);
+      };
+      if (find) {
+        find.oninput = draw;
+        find.onkeydown = (e) => {
+          if (e.key !== 'Enter' || e.isComposing || pinning) return;
+          e.preventDefault();
+          const [first] = draw();
+          if (first && find.value.trim()) pick(first.id);
+        };
+      }
+      sheet.querySelector('[data-mode]').onclick = () => {
+        pinning = !pinning;
+        draw();
+      };
+      grid.onclick = (e) => {
+        const id = e.target.closest('[data-id]')?.dataset.id;
+        if (id === undefined) return;
+        if (!pinning) return pick(id);
+        K.togglePin(id);
+        draw();
+        grid.querySelector(`[data-id="${id}"]`)?.focus();
+      };
+    },
+  });
+}
+
+function notesTab() {
+  // วิชาที่เลือกไว้ถูกลบไปแล้ว (เช่นลบจากอีกเครื่อง)
+  if (!['all', 'check', ''].includes(filter) && !store.get('subjects', filter)) filter = 'all';
   return `
     <button class="btn prompt-btn" data-act="prompt">${icon('copy', 18)} คัดลอกคำสั่งให้ AI</button>
     <p class="hint center">วางใน Claude Project หรือ Gemini Gem ครั้งเดียว ใช้ได้ทุกวิชา</p>
     <label class="search-box">${icon('search', 18)}<input type="search" placeholder="ค้นหาในคลังความรู้" value="${esc(query)}" data-search aria-label="ค้นหา"></label>
-    <div class="filter-chips">${chips.map(([id, l]) => `<button class="fchip ${id === filter ? 'sel' : ''}" data-act="filter" data-id="${id}">${esc(l)}</button>`).join('')}</div>
+    ${subjectRow()}
     <div class="note-cards" data-notes>${noteList()}</div>`;
 }
 
