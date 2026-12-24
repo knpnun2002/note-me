@@ -159,6 +159,7 @@ function noteList() {
     const text = `${n.title} ${plain(n.body)} ${(n.cards || []).map((c) => plain(`${c.q}\n${c.a}`)).join(' ')}`.toLowerCase();
     return words.every((w) => text.includes(w));
   });
+  if (!list.length && !words.length && !['all', 'check'].includes(filter)) return emptyState('ยังไม่มีความรู้ในวิชานี้ กด + เพื่อจดเรื่องแรก');
   if (!list.length) return emptyState(words.length || filter !== 'all' ? 'ไม่พบความรู้ที่ค้นหา' : 'ยังไม่มีความรู้ กด + เพื่อจดเรื่องแรก หรือ "วางสรุป" จาก AI');
   return list
     .map((n) => {
@@ -177,6 +178,7 @@ function noteList() {
 }
 
 // แถวเลือกวิชายาวไม่เกินหนึ่งบรรทัด ที่ไม่พอดีไปรวมในปุ่ม "อีก N" (วิชาที่เลือกอยู่ต้องเห็นเสมอ)
+// ปุ่มท้ายแถวอยู่ตลอด ถ้าเห็นครบทุกวิชาแล้วเขียนว่า "เลือกวิชา"
 const nameOf = (s) => `${s.icon || '📘'} ${s.name}`;
 const filterChip = (id, text, attrs = '') =>
   `<button class="fchip ${id === filter ? 'sel' : ''}" aria-pressed="${id === filter}" data-act="filter" data-id="${id}" ${attrs}>${esc(text)}</button>`;
@@ -188,7 +190,7 @@ function subjectRow() {
     ${filterChip('all', 'ทั้งหมด')}
     ${unchecked || filter === 'check' ? filterChip('check', `ยังไม่ได้เช็ก ${unchecked}`) : ''}
     ${list.map((s, i) => filterChip(s.id, nameOf(s), `data-fit="${i}"`)).join('')}
-    <button class="fchip rest" data-act="subjects" aria-haspopup="dialog">อีก <span>${list.length}</span> ${icon('down', 14)}</button>
+    <button class="fchip rest" data-act="subjects" aria-haspopup="dialog"><span></span> ${icon('down', 14)}</button>
   </div>`;
 }
 
@@ -200,18 +202,20 @@ function fitSubjects(row) {
   row.classList.remove('tight');
   const gap = parseFloat(getComputedStyle(row).columnGap) || 0;
   const width = (el) => (el ? el.getBoundingClientRect().width + gap : 0);
+  const label = (text) => (rest.querySelector('span').textContent = text);
   const place = (shown) => {
     for (const el of [...shown, ...chips.filter((c) => !shown.includes(c))]) {
       el.hidden = !shown.includes(el);
       rest.before(el);
     }
-    rest.hidden = shown.length === chips.length;
-    rest.querySelector('span').textContent = chips.length - shown.length;
+    label(shown.length === chips.length ? 'เลือกวิชา' : `อีก ${chips.length - shown.length}`);
   };
 
   const room = width(row) - width(row.firstElementChild) - width(check);
-  if (chips.reduce((n, el) => n + width(el), 0) <= room) return place(chips);
+  label('เลือกวิชา');
+  if (chips.reduce((n, el) => n + width(el), 0) <= room - width(rest)) return place(chips);
 
+  label(`อีก ${chips.length}`);
   let free = room - width(rest);
   const pins = K.pinnedSubjects();
   // ใส่ทีละตัวเท่าที่พอ ตัวที่ยาวเกินข้ามไปเอาตัวสั้นมาเติม แต่ไม่ให้แซงตัวที่ปักไว้
@@ -224,7 +228,8 @@ function fitSubjects(row) {
         left -= width(el);
       } else if (pins.includes(el.dataset.id)) break;
     }
-    return out;
+    // "อีก N" สั้นกว่า "เลือกวิชา" ที่ว่างอาจพอดีครบทุกตัว เว้นตัวท้ายไว้ให้ปุ่มยังมีของให้นับ
+    return out.length > 1 && out.length === chips.length ? out.slice(0, -1) : out;
   };
   const sel = chips.find((el) => el.dataset.id === filter);
   let shown = fill(chips);
@@ -265,6 +270,11 @@ function pickFilter(onPick) {
     onMount(sheet, close) {
       const find = sheet.querySelector('[data-find]');
       const grid = sheet.querySelector('[data-grid]');
+      // พิมพ์ชื่อที่ยังไม่มีในช่องค้นหา: เอาไปเป็นชื่อวิชาใหม่ได้เลย
+      const newName = () => {
+        const name = (find?.value || '').trim();
+        return list.some((s) => s.name.toLowerCase() === name.toLowerCase()) ? '' : name;
+      };
       const draw = () => {
         const pins = K.pinnedSubjects();
         const words = (find?.value || '').toLowerCase().split(/\s+/).filter(Boolean);
@@ -280,6 +290,10 @@ function pickFilter(onPick) {
               return `<button type="button" class="subject-tile ${on ? 'sel' : ''}" aria-pressed="${on}" data-id="${s.id}"><span class="subject-ic">${esc(s.icon || '📘')}</span><span class="subject-name">${esc(s.name)}</span>${end}</button>`;
             })
             .join('') || '<p class="hint top">ไม่พบวิชานี้</p>';
+        if (!pinning) {
+          const name = newName();
+          grid.innerHTML += `<button type="button" class="subject-tile add" data-add>${icon('plus', 18)}<span class="subject-name">${name ? `เพิ่ม "${esc(name)}"` : 'เพิ่มวิชา'}</span></button>`;
+        }
         return found;
       };
       draw();
@@ -301,6 +315,10 @@ function pickFilter(onPick) {
         draw();
       };
       grid.onclick = (e) => {
+        if (e.target.closest('[data-add]')) {
+          close();
+          return editSubject(null, { name: newName(), onSaved: onPick });
+        }
         const id = e.target.closest('[data-id]')?.dataset.id;
         if (id === undefined) return;
         if (!pinning) return pick(id);
@@ -339,9 +357,10 @@ function subjectsTab() {
 
 const STYLES = { general: 'ทั่วไป', language: 'ภาษา', marketing: 'การตลาด / ธุรกิจ', stock: 'การลงทุน', tax: 'กฎหมาย / ภาษี' };
 
-function editSubject(s) {
+// name: ชื่อที่เติมให้ก่อน  onSaved(id): หลังบันทึก
+function editSubject(s, { name = '', onSaved } = {}) {
   const isNew = !s;
-  s ??= { name: '', icon: '📘', color: COLORS[K.subjects().length % COLORS.length], style: 'general', needsCheck: false, claude: '', gemini: '' };
+  s ??= { name, icon: '📘', color: COLORS[K.subjects().length % COLORS.length], style: 'general', needsCheck: false, claude: '', gemini: '' };
   openSheet({
     title: isNew ? 'เพิ่มวิชา' : 'แก้ไขวิชา',
     body: `<form class="form" novalidate>
@@ -365,7 +384,7 @@ function editSubject(s) {
         const name = f.name.value.trim();
         if (!name) return f.name.focus();
         for (const k of ['claude', 'gemini']) if (f[k].value.trim() && !safeUrl(f[k].value.trim())) return toast('ลิงก์ต้องขึ้นต้นด้วย https://');
-        store.put('subjects', {
+        const saved = store.put('subjects', {
           ...s,
           name,
           icon: f.icon.value.trim() || '📘',
@@ -377,7 +396,8 @@ function editSubject(s) {
           order: s.order ?? K.subjects().length,
         });
         close();
-        toast('บันทึกแล้ว');
+        toast(isNew ? 'เพิ่มวิชาแล้ว' : 'บันทึกแล้ว');
+        onSaved?.(saved.id);
       };
       sheet.querySelector('[data-delete]')?.addEventListener('click', async () => {
         if (!(await confirmBox(`ลบวิชา "${s.name}"? ความรู้ในวิชานี้ยังอยู่ และย้ายไปหมวดทั่วไป`, { ok: 'ลบ', danger: true }))) return;
