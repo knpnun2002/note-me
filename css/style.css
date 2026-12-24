@@ -1774,6 +1774,7 @@ button.budget-item { display: block; width: 100%; text-align: left; }
 
 /* หน้าต่างเลือกการ์ด */
 .pick { display: grid; gap: 10px; }
+.pick > * { min-width: 0; }
 .pick .list { max-height: 46dvh; overflow-y: auto; }
 .pick .list .row { padding-left: 12px; }
 .pick .hint.top { margin: 0; }
