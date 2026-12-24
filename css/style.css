@@ -1249,6 +1249,11 @@ button.budget-item { display: block; width: 100%; text-align: left; }
 .similar-pick { max-height: 220px; overflow-y: auto; }
 .similar-pick small { opacity: 0.65; }
 .compare-wrap { overflow-x: auto; }
+.form > [data-compare] { min-width: 0; }
+.cmp-blank { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+.cmp-blank p { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; margin: 0 0 10px; }
+.cmp-blank > div { display: flex; flex-wrap: wrap; gap: 8px; }
+.cmp-blank .ps-add { margin-top: 6px; }
 .compare { width: 100%; border-collapse: collapse; font-size: 14px; }
 .compare th, .compare td { padding: 9px 8px; vertical-align: top; text-align: left; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .compare td { min-width: 110px; white-space: pre-wrap; }

@@ -311,7 +311,7 @@ export function openProduct(id = '', seed = {}) {
           if (a === 'more') moreMenu();
           else if (a === 'visit') kit.leave(() => openProduct(el.dataset.id));
           else if (a === 'openset') kit.leave(() => openSet(setId));
-          else if (a === 'compare') kit.leave(() => compare([rec.id, ...mates().map((o) => o.id), ...near().map((o) => o.id)]));
+          else if (a === 'compare') kit.leave(() => compare([rec.id, ...mates().map((o) => o.id), ...near().map((o) => o.id)], { fold: true, keep: rec.id }));
           else if (a === 'untag') {
             const k = el.dataset.k;
             tags[k].splice(Number(el.dataset.i), 1);

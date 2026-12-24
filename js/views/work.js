@@ -156,6 +156,7 @@ function todayTab() {
   const list = all.filter((h) => L.isDue(h, t) && L.isActiveOn(h, t));
   const done = list.filter((h) => L.isDone(h, t)).length;
   const products = W.products();
+  const ready = W.quizCount(); // ตัวที่ควิซถามได้
   const hasQuizHabit = L.activeHabits().some((h) => h.auto === 'quiz');
   return `
     <div class="row-between section-label"><span>งานประจำวัน</span><span class="muted">${list.length ? `${done}/${list.length}` : ''}</span></div>
@@ -175,12 +176,18 @@ function todayTab() {
     <p class="hint center">งานในหน้านี้เป็นกิจวัตรด้วย ติ๊กที่ไหนก็อัปเดตทั้งสองหน้า</p>
     ${studySection()}
     <h3 class="section-label">จำสินค้า</h3>
-    <button class="card pad review-card ${products.length > 1 ? 'has-due' : ''}" data-act="quiz" ${products.length > 1 ? '' : 'disabled'}>
+    <button class="card pad review-card ${ready ? 'has-due' : ''}" data-act="quiz" ${ready ? '' : 'disabled'}>
       <span class="emoji-tile">📦</span>
-      <span class="row-text"><b>ควิซสินค้า</b><span class="muted small">${products.length > 1 ? `สุ่มจาก ${products.length} ตัว ตัวที่ตอบผิดจะออกบ่อยขึ้น` : 'เพิ่มสินค้าอย่างน้อย 2 ตัวก่อน'}</span></span>
-      ${products.length > 1 ? icon('right') : ''}
+      <span class="row-text"><b>ควิซสินค้า</b><span class="muted small">${quizSub(ready, products.length)}</span></span>
+      ${ready ? icon('right') : ''}
     </button>
-    ${products.length > 1 && !hasQuizHabit ? `<button class="add-row" data-act="quiz-habit">${icon('plus', 18)} ตั้งเป็นกิจวัตร ทำควิซจบแล้วติ๊กให้เอง</button>` : ''}`;
+    ${ready && !hasQuizHabit ? `<button class="add-row" data-act="quiz-habit">${icon('plus', 18)} ตั้งเป็นกิจวัตร ทำควิซจบแล้วติ๊กให้เอง</button>` : ''}`;
+}
+
+function quizSub(ready, total) {
+  if (total < 2) return 'เพิ่มสินค้าอย่างน้อย 2 ตัวก่อน';
+  if (!ready) return 'เติมจุดสังเกตหรือใช้ทำอะไรให้สินค้าก่อน';
+  return `สุ่มจาก ${ready} ตัว ${ready < total ? `อีก ${total - ready} ตัวยังไม่มีข้อมูลให้ถาม` : 'ตัวที่ตอบผิดจะออกบ่อยขึ้น'}`;
 }
 
 // ---------- สินค้า ----------
@@ -288,10 +295,15 @@ export function openSet(id) {
       fillPhotos(sheet);
       const box = sheet.querySelector('[data-compare]');
       if (box)
-        end = mountCompare(box, list.map((p) => p.id), (pid) => {
-          close();
-          openProduct(pid);
-        });
+        end = mountCompare(
+          box,
+          list.map((p) => p.id),
+          (pid) => {
+            close();
+            openProduct(pid);
+          },
+          { fold: true },
+        );
       sheet.addEventListener('click', (e) => {
         const a = e.target.closest('[data-a]')?.dataset.a;
         if (!a) return;
@@ -462,7 +474,8 @@ function compareRows(list, { all = false, extra = new Set() } = {}) {
   ].filter((r) => (all && r.field) || extra.has(r.key) || list.some((p) => r.get(p)));
 }
 
-const isDiffer = (r, list) => new Set(list.map((p) => lower(r.get(p)))).size > 1;
+// ช่องว่าง = ยังไม่รู้ ไม่นับว่าต่าง
+const isDiffer = (r, list) => new Set(list.map((p) => lower(r.get(p))).filter(Boolean)).size > 1;
 const cellHtml = (r, p, edit) => {
   const v = r.get(p);
   if (!edit) return esc(v || '—');
@@ -484,25 +497,37 @@ function compareTable(ids, { open = false, edit = false, extra } = {}) {
     <thead><tr><th></th>${list.map((p) => `<th scope="col">${head(p)}</th>`).join('')}</tr></thead>
     <tbody>${rows}</tbody></table></div>
     ${edit ? `<button type="button" class="ps-add cmp-add" data-add-head>${icon('plus', 16)} เพิ่มหัวข้อ</button>` : ''}
-    <p class="hint">${edit ? 'แตะช่องเพื่อเติมหรือแก้ บันทึกให้เอง · ' : ''}แถวสีฟ้าคือจุดที่ต่างกัน${open ? ' · แตะชื่อสินค้าเพื่อเปิดการ์ด' : ''}</p>`;
+    <p class="hint">${edit ? 'แตะช่องเพื่อเติมหรือแก้ บันทึกให้เอง · ' : ''}แถวที่มีสีคือจุดที่ต่างกัน${open ? ' · แตะชื่อสินค้าเพื่อเปิดการ์ด' : ''}</p>`;
 }
 
 // ตารางที่แก้ได้ในตัว บันทึกทันทีที่ออกจากช่อง  go(id) = เปิดการ์ดสินค้า
+// fold = ตัวที่มีแค่ชื่อยังไม่มีอะไรให้เทียบ รวมไว้ใต้ตารางจนกว่าจะกรอกหรือกดใส่ในตาราง  keep = ตัวที่ต้องอยู่ในตารางเสมอ
 // คืนฟังก์ชันที่ต้องเรียกตอนปิดหน้าต่าง
-function mountCompare(box, ids, go) {
+function mountCompare(box, ids, go, { fold = false, keep = '' } = {}) {
   const quiet = { silent: true };
   const extra = new Set();
+  const cols = new Set(); // ตัวที่อยู่ในตารางแล้ว เรียงตามที่เข้ามา คอลัมน์จะได้ไม่สลับที่ระหว่างเติม
   let list = [];
   let rows = [];
   let now = null; // ช่องที่กำลังพิมพ์ { td, input, row, id }
   let changed = false;
 
   function draw() {
-    list = ids.map((id) => store.get('products', id)).filter(Boolean);
+    const all = ids.map((id) => store.get('products', id)).filter(Boolean);
+    const filled = all.filter(W.isFilled);
+    for (const p of fold && filled.length ? [...all.filter((x) => x.id === keep), ...filled] : all) cols.add(p.id);
+    const shown = [...cols];
+    list = shown.map((id) => all.find((p) => p.id === id)).filter(Boolean);
     rows = compareRows(list, { all: true, extra });
-    box.innerHTML = compareTable(ids, { open: true, edit: true, extra });
+    box.innerHTML = compareTable(shown, { open: true, edit: true, extra }) + blankHtml(all.filter((p) => !cols.has(p.id)));
     fillPhotos(box);
   }
+  const blankHtml = (blank) =>
+    blank.length
+      ? `<div class="cmp-blank"><p><b>ยังไม่ได้กรอก ${blank.length} รุ่น</b><span class="muted small">แตะชื่อเพื่อเติมข้อมูล</span></p>
+          <div>${blank.map((p) => `<button type="button" class="ps-chip" data-open="${p.id}">${esc(p.name)}</button>`).join('')}</div>
+          <button type="button" class="ps-add" data-add-blank>${icon('plus', 16)} ใส่ในตารางทั้งหมด</button></div>`
+      : '';
   const cells = (scope = box) => [...scope.querySelectorAll('[data-cell]')].filter((td) => rowOf(td).edit);
   const rowOf = (td) => rows.find((r) => r.key === td.parentElement.dataset.key);
 
@@ -664,6 +689,11 @@ function mountCompare(box, ids, go) {
       go(open);
     } else if (head) editHead(head);
     else if (e.target.closest('[data-add-head]')) addHead();
+    else if (e.target.closest('[data-add-blank]')) {
+      finish();
+      fold = false;
+      draw();
+    }
   });
   box.addEventListener('focusout', (e) => e.target === now?.input && finish());
   box.addEventListener('input', (e) => e.target === now?.input && grow(e.target));
@@ -699,16 +729,21 @@ function mountCompare(box, ids, go) {
   };
 }
 
-export function compare(ids) {
+export function compare(ids, opts) {
   let end;
   openSheet({
     title: 'เทียบสินค้า',
     body: '<div data-compare></div>',
     onMount(sheet, close) {
-      end = mountCompare(sheet.querySelector('[data-compare]'), ids, (id) => {
-        close();
-        openProduct(id);
-      });
+      end = mountCompare(
+        sheet.querySelector('[data-compare]'),
+        ids,
+        (id) => {
+          close();
+          openProduct(id);
+        },
+        opts,
+      );
     },
     onClose: () => end(),
   });
@@ -760,8 +795,11 @@ function importSheet() {
         btn.disabled = !items.length;
         btn.textContent = items.length ? `นำเข้า ${items.length} ตัว` : 'นำเข้า';
         const sets = [...new Set(items.map((it) => it.set).filter(Boolean))];
+        const plan = W.previewImport(items);
         form.querySelector('[data-preview]').innerHTML = items.length
           ? `<p class="hint top">${r.header ? 'พบหัวตาราง' : 'ไม่พบหัวตาราง ใช้ลำดับคอลัมน์'} · ตัวอย่าง ${Math.min(3, items.length)} ตัวแรก</p>
+             ${plan.updated.length ? `<p class="hint top">เติมให้ตัวที่มีอยู่แล้ว ${plan.updated.length} ตัว: ${esc(plan.updated.join(', '))}</p>` : ''}
+             ${plan.added ? `<p class="hint top">เพิ่มใหม่ ${plan.added} ตัว</p>` : ''}
              ${sets.length ? `<p class="hint top">ชุด: ${esc(sets.join(', '))}${r.extras.length ? ` · หัวข้อเทียบ: ${esc(r.extras.join(', '))}` : ''}</p>` : r.extras.length ? `<p class="hint top">ไม่มีคอลัมน์ชุด คอลัมน์ ${esc(r.extras.join(', '))} จะเก็บไว้ในโน้ต</p>` : ''}
              ${r.own.length ? `<p class="hint top">เข้าหัวข้อที่เพิ่มเอง: ${esc(r.own.join(', '))}</p>` : ''}
              ${items
@@ -775,7 +813,7 @@ function importSheet() {
         if (!items.length) return;
         const { added, updated, newSets } = W.importProducts(items);
         close();
-        toast(`เพิ่ม ${added} ตัว${updated ? ` · อัปเดต ${updated} ตัวที่รหัสตรงกัน` : ''}${newSets ? ` · ชุดใหม่ ${newSets} ชุด` : ''}`);
+        toast(`เพิ่ม ${added} ตัว${updated ? ` · เติมให้ตัวเดิม ${updated} ตัว` : ''}${newSets ? ` · ชุดใหม่ ${newSets} ชุด` : ''}`);
       };
     },
   });

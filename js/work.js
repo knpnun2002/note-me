@@ -282,8 +282,8 @@ export const COLUMNS = [
   ['code', 'รหัส', /^(รหัส.*|sku|code|item ?(code|no\.?)|product ?code)$/i],
   ['name', 'ชื่อสินค้า', /^(ชื่อ.*|สินค้า|name|product( ?name)?|description)$/i],
   ['group', 'กลุ่ม', /^(กลุ่ม.*|หมวด.*|ประเภท.*|group|category|type)$/i],
-  ['look', 'จุดสังเกต', /^(จุดสังเกต|ลักษณะ.*|สี.*|จุดเด่น)$/i],
-  ['use', 'ใช้ทำอะไร', /^(ใช้.*|สเปก.*|spec.*|คุณสมบัติ|รายละเอียด)$/i],
+  ['look', 'จุดสังเกต', /^(จุดสังเกต|ลักษณะ.*|สี.*|(รายละเอียด ?)?\(?จุดเด่น\)?)$/i],
+  ['use', 'ใช้ทำอะไร', /^(ใช้.*|คืออะไร|สเปก.*|spec.*|คุณสมบัติ|รายละเอียด)$/i],
   ['note', 'โน้ต', /^(โน้ต|หมายเหตุ|note|remark)$/i],
   ['set', 'ชุด', /^(ชุด.*|ซีรีส์|series|family|set)$/i],
   ['gear', 'อุปกรณ์', /^(อุปกรณ์.*|devices?|accessor(y|ies)|compatib.*)$/i],
@@ -320,16 +320,67 @@ export function readProducts(text) {
 
 const codeKey = (c) => String(c || '').trim().toLowerCase();
 
-// รหัสตรงกับของเดิม = อัปเดตเฉพาะช่องที่มีค่า ไม่มีรหัสเทียบด้วยชื่อ
+// ชื่อรุ่นอยู่ในรหัสไหม เช่น AB12 อยู่ใน XX-YY-AB12-BK (แต่ไม่ใช่ AB12S) คืนความยาวที่ตรง 0 = ไม่อยู่
+function nameInCode(name, code) {
+  const want = squash(name);
+  if (want.length < 3 || !/\d/.test(want)) return 0;
+  const parts = codeKey(code).split(/[^a-z0-9ก-๙]+/).filter(Boolean);
+  return parts.some((_, i) => parts.some((__, j) => j >= i && parts.slice(i, j + 1).join('') === want)) ? want.length : 0;
+}
+
+// หาสินค้าเดิมของแถวที่วาง: รหัสตรงกันก่อน ไม่งั้นดูตัวที่ยังไม่ได้ใส่รหัส (ชื่อตรงกัน หรือชื่อรุ่นอยู่ในรหัสที่วาง)
+// แถวที่ไม่มีรหัสดูจากชื่อ ตัวที่มีรหัสแล้วนับด้วยถ้าชื่อนั้นมีตัวเดียว (ไม่นับตัวที่เพิ่งเข้ามาพร้อมกัน)
+function matcher() {
+  const list = store.all('products').map((p) => ({ id: p.id, name: p.name, code: p.code }));
+  return {
+    find({ name, code }) {
+      const named = list.filter((p) => codeKey(p.name) === codeKey(name));
+      const bare = named.find((p) => !p.code);
+      if (!code) {
+        const before = named.filter((p) => !p.fresh);
+        return bare || (before.length === 1 ? before[0] : null);
+      }
+      return (
+        list.find((p) => p.code && codeKey(p.code) === codeKey(code)) ||
+        bare ||
+        list
+          .filter((p) => !p.code)
+          .map((p) => ({ p, n: nameInCode(p.name, code) }))
+          .filter((x) => x.n)
+          .sort((a, b) => b.n - a.n)[0]?.p ||
+        null
+      );
+    },
+    // แถวถัดไปต้องเห็นรหัสที่เพิ่งใส่ ตัวเดิมจะได้ไม่ถูกจับคู่ซ้ำกับอีกรหัส
+    took(old, it, id) {
+      if (old) old.code = it.code || old.code;
+      else list.push({ id, name: it.name, code: it.code, fresh: true });
+    },
+  };
+}
+
+// ดูก่อนนำเข้าว่าแถวไหนไปอัปเดตตัวเดิม คืน { updated: [ชื่อตัวเดิม], added: จำนวนตัวใหม่ }
+export function previewImport(items) {
+  const m = matcher();
+  const updated = new Set();
+  const fresh = new Set();
+  items.forEach((it, i) => {
+    const old = m.find(it);
+    m.took(old, it, `new${i}`);
+    if (!old) fresh.add(`new${i}`);
+    else if (!fresh.has(old.id)) updated.add(old.name);
+  });
+  return { updated: [...updated], added: fresh.size };
+}
+
+// เจอตัวเดิม (ดู matcher) = อัปเดตเฉพาะช่องที่มีค่า
 // คอลัมน์ "ชุด" จัดเข้าชุด (สร้างชุดใหม่ถ้ายังไม่มี) คอลัมน์ที่ไม่รู้จักเป็นหัวข้อเทียบของชุด ตัวที่ไม่มีชุดเก็บไว้ในโน้ต
 export function importProducts(items) {
   let added = 0;
   let updated = 0;
   let newSets = 0;
   store.batch(() => {
-    const all = store.all('products');
-    const byCode = new Map(all.filter((p) => p.code).map((p) => [codeKey(p.code), p.id]));
-    const byName = new Map(all.filter((p) => !p.code).map((p) => [codeKey(p.name), p.id]));
+    const m = matcher();
     for (const raw of items) {
       const { set: setName, extra = {}, ...it } = raw;
       const cols = Object.entries(extra).filter(([, v]) => v);
@@ -343,26 +394,30 @@ export function importProducts(items) {
         extras = [];
       }
       if (extras.length) it.note = [it.note, ...extras.map(([k, v]) => `${k}: ${v}`)].filter(Boolean).join('\n');
-      const map = it.code ? byCode : byName;
-      const key = codeKey(it.code || it.name);
-      let id = map.get(key);
+      const old = m.find(it);
+      let id = old?.id;
       if (id) {
         const cur = store.get('products', id);
         const fields = Object.fromEntries(Object.entries(it).filter(([k, v]) => v && k !== 'values'));
+        // ไม่มีคอลัมน์ชื่อ (ชื่อ = รหัส) หรือชื่อเดิมคือชื่อรุ่นที่อยู่ในรหัสแล้ว: ใช้ชื่อที่ตั้งไว้เดิม
+        if (it.name === it.code || nameInCode(cur.name, it.code || cur.code)) delete fields.name;
         if (it.setId) fields.values = { ...(cur.setId === it.setId ? cur.values : {}), ...it.values };
         store.patch('products', id, fields);
         updated++;
       } else {
         id = store.put('products', { group: '', look: '', use: '', gear: '', mount: '', feature: '', material: '', note: '', similar: [], setId: '', values: {}, ...it, createdAt: Date.now() }).id;
-        map.set(key, id);
         added++;
       }
+      m.took(old, it, id);
       for (const [k, v] of mine) setFieldValue(id, k, v);
     }
     for (const s of sets()) tidySimilar(s.id);
   });
   return { added, updated, newSets };
 }
+
+// มีข้อมูลให้เทียบหรือให้จำแล้ว ไม่ใช่แค่ชื่อ รหัส กลุ่ม หรือชุด
+export const isFilled = (p) => !!p.imageId || [p.look, p.use, p.gear, p.mount, p.feature, p.material, plain(p.note), ...Object.values(p.values || {}), ...Object.values(p.own || {})].some((v) => String(v || '').trim());
 
 // ---------- ควิซ ----------
 
@@ -406,7 +461,8 @@ function question(p, all) {
     const wrong = [];
     // ตัวลวงเอาจากชุดเดียวกันและตัวที่คล้ายกันก่อน
     const near = new Set([...(p.similar || []), ...all.filter((o) => p.setId && o.setId === p.setId).map((o) => o.id)]);
-    const pool = shuffle(all.filter((o) => o.id !== p.id)).sort((a, b) => near.has(b.id) - near.has(a.id) || ((b.group || '') === (p.group || '')) - ((a.group || '') === (p.group || '')));
+    // ตัวที่ยังไม่มีข้อมูลเป็นตัวลวงไม่ได้ เห็นแล้วรู้เลยว่าไม่ใช่
+    const pool = shuffle(all.filter((o) => o.id !== p.id && (o[q.from] || isFilled(o)))).sort((a, b) => near.has(b.id) - near.has(a.id) || ((b.group || '') === (p.group || '')) - ((a.group || '') === (p.group || '')));
     const taken = new Set(all.filter((o) => o.id !== p.id && o[q.from] === p[q.from]).map((o) => o[q.to]));
     for (const o of pool) {
       if (!o[q.to] || seen.has(o[q.to]) || taken.has(o[q.to])) continue;
@@ -437,24 +493,36 @@ function setQuestion(p, all) {
     const v = val(p);
     // ตัวอื่นในชุดมีค่าเดียวกัน แยกด้วยหัวข้อนี้ไม่ได้
     if (!v || others.some((o) => norm(val(o)) === norm(v))) continue;
-    if (Math.random() < 0.5) {
-      // ตัวไหนมีค่านี้ (ชื่อตัวลวงต้องไม่ซ้ำกับคำตอบ ไม่งั้นแยกไม่ออก)
-      const wrong = shuffle(others.filter((o) => label(o) !== label(p))).slice(0, 3);
-      if (wrong.length) return { product: p, ask: `ชุด "${s.name}" ตัวไหนมี${f.name}แบบนี้`, prompt: v, image: false, choices: shuffle([p, ...wrong]).map((o) => ({ id: o.id, text: label(o) })) };
-    }
+    // ตัวไหนมีค่านี้ (ชื่อตัวลวงต้องไม่ซ้ำกับคำตอบ ไม่งั้นแยกไม่ออก)
+    const which = () => {
+      const wrong = shuffle(others.filter((o) => isFilled(o) && label(o) !== label(p))).slice(0, 3);
+      return wrong.length ? { product: p, ask: `ชุด "${s.name}" ตัวไหนมี${f.name}แบบนี้`, prompt: v, image: false, choices: shuffle([p, ...wrong]).map((o) => ({ id: o.id, text: label(o) })) } : null;
+    };
     // ตัวนี้มีค่าอะไร
-    const seen = new Set([norm(v)]);
-    const wrong = [];
-    for (const o of shuffle(others)) {
-      const ov = val(o);
-      if (!ov || seen.has(norm(ov))) continue;
-      seen.add(norm(ov));
-      wrong.push({ id: o.id, text: ov });
-      if (wrong.length === 3) break;
-    }
-    if (wrong.length) return { product: p, ask: `${f.name}ของตัวนี้คือ`, prompt: label(p), image: false, choices: shuffle([{ id: p.id, text: v }, ...wrong]) };
+    const what = () => {
+      const seen = new Set([norm(v)]);
+      const wrong = [];
+      for (const o of shuffle(others)) {
+        const ov = val(o);
+        if (!ov || seen.has(norm(ov))) continue;
+        seen.add(norm(ov));
+        wrong.push({ id: o.id, text: ov });
+        if (wrong.length === 3) break;
+      }
+      return wrong.length ? { product: p, ask: `${f.name}ของตัวนี้คือ`, prompt: label(p), image: false, choices: shuffle([{ id: p.id, text: v }, ...wrong]) } : null;
+    };
+    // สุ่มว่าถามแบบไหน แบบนั้นถามไม่ได้ค่อยใช้อีกแบบ
+    const [a, b] = shuffle([which, what]);
+    const q = a() || b();
+    if (q) return q;
   }
   return null;
+}
+
+// มีข้อมูลพอให้ควิซถามได้กี่ตัว
+export function quizCount() {
+  const all = products();
+  return all.filter((p) => question(p, all) || setQuestion(p, all)).length;
 }
 
 export function makeQuiz(n = 8) {
